@@ -13,7 +13,7 @@ import { ComparisonView } from "../components/comparison-view";
 import { DataView } from "../components/data-view";
 import { SourcePanel } from "../components/source-panel";
 import { TransactionLedger } from "../components/transaction-ledger";
-import { ApiClient, ApiClientError, localErrorMessage, type Page as ApiPage, type PeoplePlace, type PeriodExplanation, type RecurringCandidate, type ReviewCandidate, type Transaction, type WorkspaceContext, type WorkspaceLens } from "../lib/api";
+import { ApiClient, ApiClientError, localErrorMessage, type MonthlyInsights, type Page as ApiPage, type PeoplePlace, type PeriodExplanation, type RecurringCandidate, type ReviewCandidate, type Transaction, type WorkspaceContext, type WorkspaceLens } from "../lib/api";
 import { mergeWorkspaceState, toWorkspaceHref, workspaceStateFrom, workspaceViewFrom, type WorkspaceState } from "../lib/url-state";
 
 const api = new ApiClient();
@@ -60,6 +60,7 @@ export default function Page() {
   const [workspaceContext, setWorkspaceContext] = useState<WorkspaceContext>();
   const [transactions, setTransactions] = useState<ApiPage<Transaction> | null>(null);
   const [lens, setLens] = useState<WorkspaceLens | null>(null);
+  const [monthly, setMonthly] = useState<MonthlyInsights>({ months: [] });
   const [hasWorkspace, setHasWorkspace] = useState<boolean | null>(null);
   const [selected, setSelected] = useState<Transaction | null>(null);
   const [groupIds, setGroupIds] = useState<string[]>([]);
@@ -113,6 +114,15 @@ export default function Page() {
     void load.then((result) => { if (current && loadId === activityLoad.current) { setTransactions(result.page); setLens(result.lens); setHasWorkspace(result.hasWorkspace); } }).catch(() => { if (current && loadId === activityLoad.current) { setTransactions(null); setLens(null); setHasWorkspace(false); } });
     return () => { current = false; };
   }, [activityRevision, contextReady, state]);
+
+  useEffect(() => {
+    if (!hasWorkspace || view !== "this-month") return;
+    let current = true;
+    void api.getMonthlyInsights(apiScope(state)).then((result) => {
+      if (current) setMonthly(Array.isArray(result.months) ? result : { months: [] });
+    }).catch(() => { if (current) setMonthly({ months: [] }); });
+    return () => { current = false; };
+  }, [activityRevision, hasWorkspace, state, view]);
 
   useEffect(() => {
     if (!hasWorkspace) return;
@@ -182,11 +192,11 @@ export default function Page() {
   const comparisonView = <ComparisonView accounts={workspaceContext?.accounts ?? []} account={state.account} currency={state.currency} scope={scope} hasWorkspace={hasWorkspace === true} hasPreviousPeriod={Object.keys(currentComparisonScope).length > 0 && !currentComparisonError?.missingPrevious} comparison={comparison?.key === currentComparisonKey ? comparison.value : undefined} loadError={currentComparisonError?.message} onScopeChange={changeScope} />;
   return (
     <AppShell>
-      {view === "data" && hasWorkspace !== false ? <DataView scope={apiScope(state)} onDeleted={leaveDemoWorkspace} /> : view === "compare" && hasWorkspace === false ? comparisonView : hasWorkspace === null ? <section className="record-view" aria-busy="true"><p className="eyebrow">Loading local record</p><h1>Opening your activity</h1></section> : !hasRecord ? <FirstRun ready onReady={refreshWorkspaceContext} /> : <>
-        {view === "this-month" && <MonthOverview lens={lens} state={state} scope={scope} />}
+      {view === "data" && hasWorkspace !== false ? <DataView scope={apiScope(state)} onSearch={(query) => changeScope({ query, offset: undefined, selected: undefined })} onDeleted={leaveDemoWorkspace} /> : view === "compare" && hasWorkspace === false ? comparisonView : hasWorkspace === null ? <section className="record-view" aria-busy="true"><p className="eyebrow">Loading local record</p><h1>Opening your activity</h1></section> : !hasRecord ? <FirstRun ready onReady={refreshWorkspaceContext} /> : <>
+        {view === "this-month" && <MonthOverview lens={lens} monthly={monthly} state={state} scope={scope} />}
         {view === "all-activity" && <section className="view-intro"><p className="eyebrow">Your private record</p><h1>All activity</h1><p className="scope-note">Scope: {scope}</p><p className="intro">Search a person, account, place, or anything else you remember.</p></section>}
-        {view === "people-places" && <MerchantView scope={scope} flows={lens.lens} peoplePlaces={peoplePlaces} onShowActivity={(patch) => changeScope(patch, "all-activity")} loadError={peoplePlacesError} />}
-        {view === "patterns" && <><RecurringView scope={scope} recurring={recurring} loadError={recurringError} /><ReviewView review={review} loadError={reviewError} onExclude={excludeFromInsights} /></>}
+        {view === "people-places" && <MerchantView scope={scope} flows={lens.lens} peoplePlaces={peoplePlaces} query={state.query} onSearch={(query) => changeScope({ query, offset: undefined, selected: undefined })} onShowActivity={(patch) => changeScope(patch, "all-activity")} loadError={peoplePlacesError} />}
+        {view === "patterns" && <><RecurringView scope={scope} recurring={recurring} query={state.query} onSearch={(query) => changeScope({ query, offset: undefined, selected: undefined })} loadError={recurringError} /><ReviewView review={review} loadError={reviewError} onExclude={excludeFromInsights} /></>}
         {view === "compare" && comparisonView}
         {(view === "this-month" || view === "all-activity") && <TransactionLedger page={transactions} lens={lens} state={state} onScopeChange={changeScope} onSelect={select} selectedForGrouping={groupIds} onToggleGrouping={toggleGrouping} />}
         {(view === "this-month" || view === "all-activity") && activeSelected && <SourcePanel key={activeSelected.transaction_id} transaction={activeSelected} onCorrectMerchant={correctMerchant} onClose={() => { setSelected(null); changeScope({ selected: undefined }); }} />}

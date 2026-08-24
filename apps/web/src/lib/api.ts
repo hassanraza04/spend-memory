@@ -20,6 +20,9 @@ export type CurrencyFlow = {
 };
 
 export type TrendBucket = CurrencyFlow & { period_start: string };
+export type MonthlyCategory = CurrencyFlow & { label: string };
+export type MonthlyInsight = CurrencyFlow & { period_start: string; categories: MonthlyCategory[] };
+export type MonthlyInsights = { months: MonthlyInsight[] };
 
 export type WorkspaceLens = { lens: CurrencyFlow[]; trend: TrendBucket[] };
 export type WorkspaceContext = {
@@ -125,6 +128,10 @@ export class ApiClient {
 
   async getLens(scope: TransactionScope = {}): Promise<WorkspaceLens> {
     return this.request<WorkspaceLens>(`/lens${query(scope)}`);
+  }
+
+  async getMonthlyInsights(scope: TransactionScope = {}): Promise<MonthlyInsights> {
+    return this.request<MonthlyInsights>(`/monthly-insights${query(scope)}`);
   }
 
   async getWorkspaceContext(): Promise<WorkspaceContext> {
