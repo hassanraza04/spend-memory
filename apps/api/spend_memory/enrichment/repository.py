@@ -276,6 +276,12 @@ class EnrichmentRepository:
         return None if row is None else Counterparty(*row)
 
     def list_search_rows(self) -> list[SearchRow]:
+        return self._list_search_rows("included")
+
+    def list_excluded_search_rows(self) -> list[SearchRow]:
+        return self._list_search_rows("excluded")
+
+    def _list_search_rows(self, insight_state: str) -> list[SearchRow]:
         try:
             with duckdb.connect(str(self.database_path)) as connection:
                 rows = connection.execute(
@@ -299,7 +305,11 @@ class EnrichmentRepository:
                     LEFT JOIN transaction_counterparty_assignments AS assignments
                         ON transactions.raw_transaction_id = assignments.raw_transaction_id
                     LEFT JOIN counterparties ON assignments.counterparty_id = counterparties.counterparty_id
-                    """
+                    LEFT JOIN transaction_insight_states AS insight
+                        ON transactions.raw_transaction_id = insight.raw_transaction_id
+                    WHERE coalesce(insight.state, 'included') = ?
+                    """,
+                    [insight_state],
                 ).fetchall()
         except duckdb.CatalogException as error:
             raise RuntimeError("trusted_mart_unavailable") from error
@@ -329,6 +339,36 @@ class EnrichmentRepository:
                 extraction_confidence, counterparty_label,
             ) in rows
         ]
+
+    def set_trusted_transaction_insight_state(
+        self, raw_transaction_id: UUID, state: str, reason: str | None
+    ) -> None:
+        with (
+            database_write_lock(self.database_path),
+            duckdb.connect(str(self.database_path)) as connection,
+        ):
+            connection.execute("BEGIN TRANSACTION")
+            try:
+                if connection.execute(
+                    "SELECT 1 FROM analytics.mart_transactions WHERE raw_transaction_id = ?",
+                    [raw_transaction_id],
+                ).fetchone() is None:
+                    raise ValueError("trusted_transaction_required")
+                connection.execute(
+                    """
+                    INSERT INTO transaction_insight_states (raw_transaction_id, state, reason)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT (raw_transaction_id) DO UPDATE SET
+                        state = excluded.state,
+                        reason = excluded.reason,
+                        updated_at = now()
+                    """,
+                    [raw_transaction_id, state, reason],
+                )
+                connection.execute("COMMIT")
+            except BaseException:
+                connection.execute("ROLLBACK")
+                raise
 
     def confirm_alias(self, descriptor: str, merchant_id: UUID) -> None:
         self._write(

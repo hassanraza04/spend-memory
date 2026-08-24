@@ -402,6 +402,7 @@ def test_initial_migration_is_transactional_and_idempotent(tmp_path: Path) -> No
         ("0005_recurring_candidate_generations",),
         ("0006_counterparties",),
         ("0007_demo_imports",),
+        ("0008_transaction_insight_states",),
     ]
     assert {
         "source_documents",
@@ -414,6 +415,7 @@ def test_initial_migration_is_transactional_and_idempotent(tmp_path: Path) -> No
         "counterparties",
         "counterparty_aliases",
         "transaction_counterparty_assignments",
+        "transaction_insight_states",
     } <= tables
     assert member_constraints == [
         ("FOREIGN KEY (raw_transaction_id) REFERENCES raw_transactions(raw_transaction_id)",),

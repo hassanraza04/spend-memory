@@ -366,6 +366,18 @@ class TransactionCorrectionRequest(BaseModel):
     category_id: UUID
 
 
+class InsightStateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    state: Literal["included", "excluded"]
+    reason: str | None = Field(default=None, max_length=300)
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_reason(cls, value: str | None) -> str | None:
+        return value.strip() or None if value else None
+
+
 class MutationResponse(BaseModel):
     status: Literal["saved"] = "saved"
 

@@ -1,8 +1,11 @@
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends
 
 from spend_memory.api.contracts import (
+    InsightStateRequest,
+    MutationResponse,
     Page,
     SourceEvidenceResponse,
     TransactionFilters,
@@ -110,3 +113,36 @@ def list_transactions(
         offset=filters.offset,
         total=len(scoped),
     )
+
+
+@router.get("/excluded-transactions", response_model=Page[TransactionResponse])
+def list_excluded_transactions(
+    filters: Annotated[TransactionFilters, Depends()],
+    repository: Annotated[EnrichmentRepository, Depends(get_enrichment_repository)],
+) -> Page[TransactionResponse]:
+    try:
+        rows = repository.list_excluded_search_rows()
+    except RuntimeError:
+        raise ApiError("trusted_records_unavailable", "Trusted records are not ready.", 503) from None
+    scoped = sorted_rows(filtered_rows(rows, query_from(filters), include_all=True), filters)
+    return Page(
+        items=[serialize_transaction(row) for row in scoped[filters.offset : filters.offset + filters.limit]],
+        limit=filters.limit,
+        offset=filters.offset,
+        total=len(scoped),
+    )
+
+
+@router.patch("/transactions/{transaction_id}/insight-state", response_model=MutationResponse)
+def set_transaction_insight_state(
+    transaction_id: UUID,
+    request: InsightStateRequest,
+    repository: Annotated[EnrichmentRepository, Depends(get_enrichment_repository)],
+) -> MutationResponse:
+    try:
+        repository.set_trusted_transaction_insight_state(
+            transaction_id, request.state, request.reason
+        )
+    except ValueError:
+        raise ApiError("untrusted_transaction", "The transaction is not in trusted records.", 422) from None
+    return MutationResponse()
