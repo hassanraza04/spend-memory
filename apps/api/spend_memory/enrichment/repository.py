@@ -18,13 +18,16 @@ from spend_memory.enrichment.models import (
     DuplicateCandidate,
     Merchant,
     MerchantMatch,
+    MonthlyCategory,
+    MonthlyInsight,
     RecurringCandidate,
+    SearchQuery,
     TrustedTransaction,
     UnusualSpendCandidate,
 )
 from spend_memory.enrichment.normalization import normalize_descriptor
 from spend_memory.enrichment.periods import PeriodRow
-from spend_memory.enrichment.search import SearchRow
+from spend_memory.enrichment.search import SearchRow, search_transactions
 from spend_memory.storage.repository import apply_migrations, database_write_lock
 
 if TYPE_CHECKING:
@@ -471,6 +474,34 @@ class EnrichmentRepository:
             )
             for category in self.list_categories()
         ]
+
+    def list_monthly_insights(self, query: SearchQuery) -> list[MonthlyInsight]:
+        rows = self.list_search_rows()
+        rows_by_id = {row.transaction.raw_transaction_id: row for row in rows}
+        scoped_rows = [
+            rows_by_id[result.transaction.raw_transaction_id]
+            for result in search_transactions(rows, query, include_all=True)
+        ]
+        by_month_currency: dict[tuple[date, str], list[SearchRow]] = {}
+        for row in scoped_rows:
+            key = (row.transaction.transaction_date.replace(day=1), row.transaction.currency)
+            by_month_currency.setdefault(key, []).append(row)
+        insights = []
+        for (period_start, _currency), month_rows in sorted(by_month_currency.items()):
+            flow = summarize_lens(row.transaction for row in month_rows)[0]
+            by_category: dict[str, list[SearchRow]] = {}
+            for row in month_rows:
+                if row.category.category_id is not None:
+                    by_category.setdefault(row.category.category_label, []).append(row)
+            categories = tuple(
+                MonthlyCategory(
+                    label,
+                    summarize_lens(row.transaction for row in category_rows)[0],
+                )
+                for label, category_rows in sorted(by_category.items())
+            )
+            insights.append(MonthlyInsight(period_start, flow, categories))
+        return insights
 
     def assign_merchant_category(self, merchant_id: UUID, category_id: UUID) -> None:
         self._write(

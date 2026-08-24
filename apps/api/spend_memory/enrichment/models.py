@@ -149,3 +149,16 @@ class CurrencyFlow:
     received_minor: int
     net_minor: int
     transaction_count: int
+
+
+@dataclass(frozen=True)
+class MonthlyCategory:
+    label: str
+    flow: CurrencyFlow
+
+
+@dataclass(frozen=True)
+class MonthlyInsight:
+    period_start: date
+    flow: CurrencyFlow
+    categories: tuple[MonthlyCategory, ...]

@@ -176,6 +176,19 @@ class TrendBucketResponse(CurrencyFlowResponse):
     period_start: date
 
 
+class MonthlyCategoryResponse(CurrencyFlowResponse):
+    label: str
+
+
+class MonthlyInsightResponse(CurrencyFlowResponse):
+    period_start: date
+    categories: tuple[MonthlyCategoryResponse, ...]
+
+
+class MonthlyInsightsResponse(BaseModel):
+    months: tuple[MonthlyInsightResponse, ...]
+
+
 class WorkspaceLensResponse(BaseModel):
     lens: tuple[CurrencyFlowResponse, ...]
     trend: tuple[TrendBucketResponse, ...]

@@ -4,7 +4,11 @@ from datetime import date
 from uuid import UUID
 
 import pytest
-from spend_memory.enrichment.models import CategoryDecision, TrustedTransaction
+from spend_memory.enrichment.models import (
+    CategoryDecision,
+    SearchQuery,
+    TrustedTransaction,
+)
 from spend_memory.enrichment.search import (
     SearchQueryError,
     SearchRow,
@@ -90,6 +94,25 @@ def test_search_combines_structured_filters_and_free_text() -> None:
     assert [result.transaction.description for result in results] == ["METRO MART", "MetroMart POS"]
 
 
+def test_search_matches_a_partial_resolved_merchant_name() -> None:
+    row = SearchRow(
+        TrustedTransaction(
+            UUID(int=8), "AED-001", date(2026, 1, 8), "QKCRT*ONLINE",
+            "qkcrt online", "AED", 5500, "debit",
+        ),
+        CategoryDecision(UUID(int=9), "Shopping", "merchant_assignment"),
+        "Quick Cart",
+        "review",
+        counterparty_label="Household",
+    )
+
+    results = search_transactions([row], SearchQuery(text="quick"))
+
+    assert [result.transaction.raw_transaction_id for result in results] == [
+        row.transaction.raw_transaction_id
+    ]
+
+
 def test_search_rejects_unknown_filter_and_invalid_amount_range() -> None:
     with pytest.raises(SearchQueryError, match="unknown_filter"):
         parse_search_query("planet:mars")
@@ -99,7 +122,7 @@ def test_search_rejects_unknown_filter_and_invalid_amount_range() -> None:
 
 _EVALUATION_QUERIES = (
     ("metro", 5, None), ("metro mart", 5, None), ("METRO MART", 5, None),
-    ("metromart", 3, None), ("mart", 5, None), ("coffee", 4, None),
+    ("metromart", 5, None), ("mart", 5, None), ("coffee", 4, None),
     ("corner", 4, None), ("fuel", 6, None), ("stop", 6, None),
     ("refund", 5, None), ("currency:AED", 6, None), ("currency:USD", 4, None),
     ("currency:EUR", None, None), ("direction:debit", 6, None),

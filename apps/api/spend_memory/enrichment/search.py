@@ -98,7 +98,7 @@ def search_transactions(
     for row in rows:
         if not _matches(row, query, group_descriptor):
             continue
-        score = _score(row.transaction, query_normalized, query_tokens)
+        score = _score(row, query_normalized, query_tokens)
         if query_normalized and score == 0:
             continue
         results.append(SearchResult(row.transaction, score))
@@ -165,15 +165,32 @@ def _same_text(value: str | None, expected: str) -> bool:
     return value is not None and value.casefold() == expected.casefold()
 
 
-def _score(transaction: TrustedTransaction, query: str, query_tokens: set[str]) -> float:
+def _score(row: SearchRow, query: str, query_tokens: set[str]) -> float:
     if not query:
         return 0.0
-    descriptors = {normalize_descriptor(transaction.description), transaction.normalized_description}
+    transaction = row.transaction
+    descriptors = {transaction.normalized_description} | {
+        normalize_descriptor(value)
+        for value in (
+            transaction.description,
+            row.merchant_name,
+            row.category.category_label,
+            row.counterparty_label,
+            transaction.account_identity,
+            row.state,
+        )
+        if value
+    }
     if query in descriptors:
         return 1.0
     token_sets = [set(value.split()) for value in descriptors]
+    if any(any(token.startswith(query) for token in tokens) for tokens in token_sets):
+        return 0.95
     if any(query_tokens == tokens for tokens in token_sets):
         return 0.9
+    all_tokens = set().union(*token_sets) if token_sets else set()
+    if query_tokens <= all_tokens:
+        return 0.85
     return max((_jaccard(query_tokens, tokens) for tokens in token_sets), default=0.0)
 
 
