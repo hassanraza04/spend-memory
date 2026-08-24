@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 
 import fitz
 
@@ -9,12 +10,16 @@ from spend_memory.ingestion.base import ParsedRawTransaction, ParserCapabilities
 from spend_memory.ingestion.registry import ParserErrorCode, StatementParserError
 
 _DATE = re.compile(r"\d{2}[-/]?(?:[A-Za-z]{3}|\d{2})[-/]\d{4}\Z")
-_AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})*|\d+")
+_AMOUNT = re.compile(r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?")
+_ACCOUNT = re.compile(
+    r"(?:ACCOUNT|A/C)\s*(?:NO\.?|NUMBER|#)\s*[:#-]?\s*([A-Z0-9][A-Z0-9 -]{3,})",
+    re.IGNORECASE,
+)
 
 
 class UblAccountStatementParser:
     parser_id = "ubl-account-statement-pdf"
-    version = "1.0"
+    version = "1.1"
     capabilities = ParserCapabilities(True, False, True, True, True)
 
     def can_parse(self, document: bytes, filename: str) -> float:
@@ -37,10 +42,13 @@ class UblAccountStatementParser:
             with fitz.open(stream=document, filetype="pdf") as pdf:
                 if pdf.needs_pass:
                     raise StatementParserError(ParserErrorCode.ENCRYPTED)
+                account_identity = _account_identity(pdf)
                 transactions = [
                     transaction
                     for page_number, page in enumerate(pdf, start=1)
-                    for transaction in self._parse_page(page, page_number)
+                    for transaction in self._parse_page(
+                        page, page_number, account_identity
+                    )
                 ]
         except StatementParserError:
             raise
@@ -51,10 +59,12 @@ class UblAccountStatementParser:
         return transactions
 
     @staticmethod
-    def _parse_page(page: fitz.Page, page_number: int) -> list[ParsedRawTransaction]:
+    def _parse_page(
+        page: fitz.Page, page_number: int, account_identity: str | None
+    ) -> list[ParsedRawTransaction]:
         words = sorted(page.get_text("words"), key=lambda word: (word[1], word[0]))
-        labels = {word[4].upper(): word for word in words}
-        if not all(label in labels for label in ("DATE", "PARTICULARS", "DEBIT", "CREDIT", "BALANCE")):
+        labels = _header_labels(words)
+        if labels is None:
             raise StatementParserError(ParserErrorCode.MALFORMED)
         header_y = labels["DATE"][1]
         columns = {
@@ -75,8 +85,16 @@ class UblAccountStatementParser:
             values = _column_values(sorted(row_words), columns)
             date_text = values["date"]
             if _DATE.fullmatch(date_text or ""):
+                if (
+                    current is None
+                    and not parsed
+                    and page_number == 1
+                    and _amount(values["debit"]) is None
+                    and _amount(values["credit"]) is None
+                ):
+                    continue
                 if current is not None:
-                    parsed.append(UblAccountStatementParser._transaction(current, page_number, len(parsed) + 1))
+                    parsed.append(UblAccountStatementParser._transaction(current, page_number, len(parsed) + 1, account_identity))
                 _validate_date(date_text)
                 current = {
                     "date": date_text,
@@ -88,24 +106,25 @@ class UblAccountStatementParser:
             elif current is not None and values["particulars"]:
                 current["description"] = f"{current['description']} {values['particulars']}".strip()
         if current is not None:
-            parsed.append(UblAccountStatementParser._transaction(current, page_number, len(parsed) + 1))
+            parsed.append(UblAccountStatementParser._transaction(current, page_number, len(parsed) + 1, account_identity))
         return parsed
 
     @staticmethod
     def _transaction(
-        row: dict[str, object], page_number: int, source_row: int
+        row: dict[str, object], page_number: int, source_row: int, account_identity: str | None
     ) -> ParsedRawTransaction:
         debit = _amount(str(row["debit"]))
         credit = _amount(str(row["credit"]))
         description = str(row["description"]).strip()
         if not description or (debit is None) == (credit is None):
             raise StatementParserError(ParserErrorCode.MALFORMED)
-        amount = -(debit or 0) if debit is not None else credit
+        amount = debit if debit is not None else credit
         assert amount is not None
+        signed_minor = _minor_units(amount) * (-1 if debit is not None else 1)
         return ParsedRawTransaction(
             date_text=str(row["date"]),
             description_text=description,
-            amount_text=str(amount),
+            amount_text=str(row["debit"] if debit is not None else row["credit"]),
             currency_text="PKR",
             source_page=page_number,
             source_row=source_row,
@@ -113,6 +132,9 @@ class UblAccountStatementParser:
                 value for value in (str(row["date"]), description, str(row["debit"]), str(row["credit"]), str(row["balance"])) if value
             ),
             extraction_method="embedded_text",
+            raw_account_identity=account_identity,
+            raw_balance_text=str(row["balance"]),
+            normalized_amount_text=str(signed_minor),
         )
 
 
@@ -134,16 +156,46 @@ def _column_values(
     return {key: " ".join(value) for key, value in result.items()}
 
 
-def _amount(value: str) -> int | None:
-    compact = value.replace(",", "")
-    if not compact:
+def _header_labels(words: list[tuple[float, float, float, float, str, int, int, int]]) -> dict[str, tuple[float, float, float, float, str, int, int, int]] | None:
+    required = {"DATE", "PARTICULARS", "DEBIT", "CREDIT", "BALANCE"}
+    lines: dict[int, list[tuple[float, float, float, float, str, int, int, int]]] = {}
+    for word in words:
+        lines.setdefault(round(word[1]), []).append(word)
+    for line in lines.values():
+        labels = {word[4].upper(): word for word in line if word[4].upper() in required}
+        if required <= labels.keys():
+            return labels
+    return None
+
+
+def _account_identity(pdf: fitz.Document) -> str | None:
+    for page in pdf:
+        match = _ACCOUNT.search(page.get_text())
+        if match is not None:
+            return " ".join(match.group(1).split())
+    return None
+
+
+def _amount(value: str) -> Decimal | None:
+    compact = value.replace(",", "").strip()
+    if compact in {"", "-", "–", "—"}:
         return None
     if not _AMOUNT.fullmatch(value):
         raise StatementParserError(ParserErrorCode.MALFORMED)
-    amount = int(compact)
+    try:
+        amount = Decimal(compact)
+    except InvalidOperation:
+        raise StatementParserError(ParserErrorCode.MALFORMED) from None
     if amount == 0:
         return None
     return amount
+
+
+def _minor_units(amount: Decimal) -> int:
+    minor = amount * 100
+    if minor != minor.to_integral_value():
+        raise StatementParserError(ParserErrorCode.MALFORMED)
+    return int(minor)
 
 
 def _validate_date(value: str) -> None:
