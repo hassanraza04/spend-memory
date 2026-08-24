@@ -12,6 +12,9 @@ from spend_memory.enrichment.repository import EnrichmentRepository
 from spend_memory.ingestion.parsers.canonical_csv import CanonicalCsvParser
 from spend_memory.ingestion.parsers.synthetic_pdf_a import SyntheticAedTabularPdfParser
 from spend_memory.ingestion.parsers.synthetic_pdf_b import SyntheticPkrCompactPdfParser
+from spend_memory.ingestion.parsers.ubl_account_statement import (
+    UblAccountStatementParser,
+)
 from spend_memory.ingestion.registry import ParserRegistry
 from spend_memory.ingestion.service import IngestionService
 from spend_memory.local_refresh import LocalWorkspaceRefresh
@@ -95,6 +98,7 @@ def get_ingestion_service(
                 CanonicalCsvParser(),
                 SyntheticAedTabularPdfParser(),
                 SyntheticPkrCompactPdfParser(),
+                UblAccountStatementParser(),
             ]
         ),
     )
