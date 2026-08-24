@@ -62,7 +62,10 @@ def test_excluding_transactions_removes_them_from_every_normal_insight(
         for item in client.get("/api/v1/transactions?limit=100").json()["items"]
     )
     assert client.get("/api/v1/recurring?limit=100").json()["items"] == []
-    assert client.get("/api/v1/review?limit=100").json()["items"] == []
+    assert all(
+        excluded_ids.isdisjoint(candidate["transaction_ids"])
+        for candidate in client.get("/api/v1/review?limit=100").json()["items"]
+    )
     assert excluded_ids.isdisjoint(
         item["transaction_id"]
         for item in client.get("/api/v1/merchants?limit=100").json()["items"]

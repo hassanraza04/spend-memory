@@ -653,25 +653,30 @@ class EnrichmentRepository:
     def workspace_context(self) -> dict[str, object]:
         try:
             with duckdb.connect(str(self.database_path), read_only=True) as connection:
-                first_date, last_date = connection.execute(
+                has_transaction_ids = connection.execute(
                     """
-                    SELECT min(transactions.transaction_date), max(transactions.transaction_date)
+                    SELECT count(*) > 0
+                    FROM information_schema.columns
+                    WHERE table_schema = 'analytics'
+                      AND table_name = 'mart_transactions'
+                      AND column_name = 'raw_transaction_id'
+                    """
+                ).fetchone()[0]
+                scope = (
+                    """
                     FROM analytics.mart_transactions AS transactions
                     LEFT JOIN transaction_insight_states AS insight
                         USING (raw_transaction_id)
                     WHERE coalesce(insight.state, 'included') = 'included'
                     """
+                    if has_transaction_ids
+                    else "FROM analytics.mart_transactions AS transactions"
+                )
+                first_date, last_date = connection.execute(
+                    f"SELECT min(transactions.transaction_date), max(transactions.transaction_date) {scope}"
                 ).fetchone()
                 rows = connection.execute(
-                    """
-                    SELECT account_identity, currency
-                    FROM analytics.mart_transactions AS transactions
-                    LEFT JOIN transaction_insight_states AS insight
-                        USING (raw_transaction_id)
-                    WHERE coalesce(insight.state, 'included') = 'included'
-                    GROUP BY account_identity, currency
-                    ORDER BY account_identity, currency
-                    """
+                    f"SELECT account_identity, currency {scope} GROUP BY account_identity, currency ORDER BY account_identity, currency"
                 ).fetchall()
         except duckdb.CatalogException:
             return {

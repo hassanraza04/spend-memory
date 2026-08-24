@@ -169,10 +169,13 @@ def _score(row: SearchRow, query: str, query_tokens: set[str]) -> float:
     if not query:
         return 0.0
     transaction = row.transaction
-    descriptors = {transaction.normalized_description} | {
+    primary_descriptors = {
+        transaction.normalized_description,
+        normalize_descriptor(transaction.description),
+    }
+    secondary_descriptors = {
         normalize_descriptor(value)
         for value in (
-            transaction.description,
             row.merchant_name,
             row.category.category_label,
             row.counterparty_label,
@@ -181,17 +184,26 @@ def _score(row: SearchRow, query: str, query_tokens: set[str]) -> float:
         )
         if value
     }
+    return max(
+        _descriptor_score(primary_descriptors, query, query_tokens, exact=1.0, prefix=0.95),
+        _descriptor_score(secondary_descriptors, query, query_tokens, exact=0.9, prefix=0.85),
+    )
+
+
+def _descriptor_score(
+    descriptors: set[str], query: str, query_tokens: set[str], *, exact: float, prefix: float
+) -> float:
     if query in descriptors:
-        return 1.0
+        return exact
     token_sets = [set(value.split()) for value in descriptors]
     if any(any(token.startswith(query) for token in tokens) for tokens in token_sets):
-        return 0.95
+        return prefix
     if any(query_tokens == tokens for tokens in token_sets):
-        return 0.9
+        return prefix - 0.05
     all_tokens = set().union(*token_sets) if token_sets else set()
     if query_tokens <= all_tokens:
-        return 0.85
-    return max((_jaccard(query_tokens, tokens) for tokens in token_sets), default=0.0)
+        return prefix - 0.1
+    return max((_jaccard(query_tokens, tokens) * (prefix - 0.1) for tokens in token_sets), default=0.0)
 
 
 def _jaccard(first: set[str], second: set[str]) -> float:

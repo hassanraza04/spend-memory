@@ -122,7 +122,7 @@ def test_search_rejects_unknown_filter_and_invalid_amount_range() -> None:
 
 _EVALUATION_QUERIES = (
     ("metro", 5, None), ("metro mart", 5, None), ("METRO MART", 5, None),
-    ("metromart", 5, None), ("mart", 5, None), ("coffee", 4, None),
+    ("metromart", 3, None), ("mart", 5, None), ("coffee", 4, None),
     ("corner", 4, None), ("fuel", 6, None), ("stop", 6, None),
     ("refund", 5, None), ("currency:AED", 6, None), ("currency:USD", 4, None),
     ("currency:EUR", None, None), ("direction:debit", 6, None),

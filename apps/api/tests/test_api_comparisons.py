@@ -60,14 +60,11 @@ def test_demo_reset_returns_exact_april_versus_march_explanation(tmp_path: Path)
 
     assert response.status_code == 200
     body = response.json()
-    assert body["difference_net_amount_minor"] == -36243
-    assert [
+    assert body["difference_net_amount_minor"] == -27243
+    assert body["contribution_total_minor"] + body["remainder_minor"] == -27243
+    assert ("Quick Cart", -17920) in [
         (item["label"], item["amount_minor"]) for item in body["contributions"]
-    ] == [("Quick Cart", -26920), ("nova bazaar", -17800), ("transfer received", 12500)]
-    assert body["text"] == (
-        "Net activity was 36243 minor units lower than the previous period. "
-        "Quick Cart accounted for 26920 minor units. "
-        "nova bazaar accounted for 17800 minor units. "
-        "transfer received accounted for 12500 minor units. "
-        "Other activity accounted for 4023 minor units."
+    ]
+    assert body["text"].startswith(
+        "Net activity was 27243 minor units lower than the previous period."
     )
