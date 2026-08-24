@@ -108,6 +108,21 @@ export class ApiClient {
     return this.request<Page<Transaction>>(`/transactions${query(scope)}`);
   }
 
+  async listExcludedTransactions(scope: TransactionScope = {}): Promise<Page<Transaction>> {
+    return this.request<Page<Transaction>>(`/excluded-transactions${query(scope)}`);
+  }
+
+  async setTransactionInsightState(
+    transactionId: string,
+    state: "included" | "excluded",
+    reason?: string,
+  ): Promise<{ status: "saved" }> {
+    return this.request<{ status: "saved" }>(
+      `/transactions/${transactionId}/insight-state`,
+      json("PATCH", { state, ...(reason ? { reason } : {}) }),
+    );
+  }
+
   async getLens(scope: TransactionScope = {}): Promise<WorkspaceLens> {
     return this.request<WorkspaceLens>(`/lens${query(scope)}`);
   }

@@ -157,6 +157,11 @@ export default function Page() {
     setActivityRevision((value) => value + 1);
   }
 
+  async function excludeFromInsights(transactionId: string) {
+    await api.setTransactionInsightState(transactionId, "excluded");
+    setActivityRevision((value) => value + 1);
+  }
+
   function leaveDemoWorkspace() {
     try {
       window.localStorage.removeItem(demoWorkspaceKey);
@@ -181,7 +186,7 @@ export default function Page() {
         {view === "this-month" && <MonthOverview lens={lens} state={state} scope={scope} />}
         {view === "all-activity" && <section className="view-intro"><p className="eyebrow">Your private record</p><h1>All activity</h1><p className="scope-note">Scope: {scope}</p><p className="intro">Search a person, account, place, or anything else you remember.</p></section>}
         {view === "people-places" && <MerchantView scope={scope} flows={lens.lens} peoplePlaces={peoplePlaces} onShowActivity={(patch) => changeScope(patch, "all-activity")} loadError={peoplePlacesError} />}
-        {view === "patterns" && <><RecurringView scope={scope} recurring={recurring} loadError={recurringError} /><ReviewView review={review} loadError={reviewError} /></>}
+        {view === "patterns" && <><RecurringView scope={scope} recurring={recurring} loadError={recurringError} /><ReviewView review={review} loadError={reviewError} onExclude={excludeFromInsights} /></>}
         {view === "compare" && comparisonView}
         {(view === "this-month" || view === "all-activity") && <TransactionLedger page={transactions} lens={lens} state={state} onScopeChange={changeScope} onSelect={select} selectedForGrouping={groupIds} onToggleGrouping={toggleGrouping} />}
         {(view === "this-month" || view === "all-activity") && activeSelected && <SourcePanel key={activeSelected.transaction_id} transaction={activeSelected} onCorrectMerchant={correctMerchant} onClose={() => { setSelected(null); changeScope({ selected: undefined }); }} />}
