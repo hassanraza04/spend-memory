@@ -1,17 +1,32 @@
 "use client";
 /* eslint-disable no-unused-vars -- the base ESLint preset does not understand TypeScript callback parameter names. */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import type { WorkspaceState } from "../lib/url-state";
 
 export function FilterControls({ state, onApply }: Readonly<{ state: WorkspaceState; onApply: (patch: Partial<WorkspaceState>) => void }>) {
   const [values, setValues] = useState(state);
-  const update = (key: keyof WorkspaceState, value: string) => setValues((current) => ({ ...current, [key]: value || undefined }));
+  const [query, setQuery] = useState(state.query ?? "");
+
+  useEffect(() => {
+    if (query === (state.query ?? "")) return;
+
+    const timer = window.setTimeout(() => {
+      onApply({ query: query || undefined, offset: undefined, selected: undefined });
+    }, 250);
+
+    return () => window.clearTimeout(timer);
+  }, [onApply, query, state.query]);
+
+  const update = (key: keyof WorkspaceState, value: string) => {
+    setValues((current) => ({ ...current, [key]: value || undefined }));
+    if (key === "query") setQuery(value);
+  };
 
   return (
     <form className="filter-controls activity-filters" onSubmit={(event) => { event.preventDefault(); onApply({ ...values, offset: undefined, selected: undefined }); }}>
-      <div className="filter-search"><label>Search activity<input aria-label="Search activity" defaultValue={state.query} onChange={(event) => update("query", event.target.value)} /></label></div>
+      <div className="filter-search"><label>Search activity<input aria-label="Search activity" value={query} onChange={(event) => update("query", event.target.value)} /></label></div>
       <div className="filter-fields" role="group" aria-label="Activity filter fields">
         <label>Account<input aria-label="Account" defaultValue={state.account} onChange={(event) => update("account", event.target.value)} /></label>
         <label>Currency<input aria-label="Currency" defaultValue={state.currency} onChange={(event) => update("currency", event.target.value.toUpperCase())} /></label>

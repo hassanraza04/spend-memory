@@ -1,9 +1,10 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { FilterControls } from "./filter-controls";
 
 describe("FilterControls", () => {
+  afterEach(() => vi.useRealTimers());
   it("keeps every labelled activity control discoverable", () => {
     render(<FilterControls state={{}} onApply={vi.fn()} />);
 
@@ -53,5 +54,18 @@ describe("FilterControls", () => {
       limit: "50", offset: undefined, selected: undefined, query: "Rina", account: "Daily", currency: "AED", direction: "debit", sort: "amount", order: "asc",
       after: "2026-08-01", before: "2026-09-01", amountMinMinor: "500", amountMaxMinor: "2500", merchant: "Cafe North", category: "Meals", counterparty: "Rina", state: "suggested",
     });
+  });
+
+  it("updates search shortly after each keypress without applying other filters", () => {
+    vi.useFakeTimers();
+    const onApply = vi.fn();
+    render(<FilterControls state={{ account: "Daily", query: "qui" }} onApply={onApply} />);
+
+    fireEvent.change(screen.getByLabelText("Search activity"), { target: { value: "quick" } });
+    vi.advanceTimersByTime(249);
+    expect(onApply).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+
+    expect(onApply).toHaveBeenCalledWith({ query: "quick", offset: undefined, selected: undefined });
   });
 });
