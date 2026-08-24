@@ -22,7 +22,13 @@ def reset_demo(
             "Synthetic demo data was saved, but local activity could not be refreshed.",
             503,
         ) from None
-    except ValueError:
+    except ValueError as error:
+        if str(error) == "demo_quality_check_failed":
+            raise ApiError(
+                "demo_quality_check_failed",
+                "The synthetic demo did not meet its insight quality checks.",
+                503,
+            ) from None
         raise ApiError(
             "non_demo_imports_present",
             "Demo reset is unavailable while local imports are present.",

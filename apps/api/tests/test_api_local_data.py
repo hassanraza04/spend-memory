@@ -51,7 +51,7 @@ def test_demo_reset_creates_marked_synthetic_records(tmp_path: Path) -> None:
         document = connection.execute(
             "SELECT original_filename, is_demo FROM source_documents"
         ).fetchone()
-    assert document == ("aed_january_2026.csv", True)
+    assert document == ("aed_demo_insights_2026.csv", True)
 
     context = client.get("/api/v1/workspace-context")
     transactions = client.get("/api/v1/transactions?limit=100")
@@ -59,12 +59,12 @@ def test_demo_reset_creates_marked_synthetic_records(tmp_path: Path) -> None:
     assert context.status_code == transactions.status_code == 200
     assert context.json() == {
         "firstTransactionDate": "2026-01-01",
-        "lastTransactionDate": "2026-04-30",
-        "latestMonthStart": "2026-04-01",
-        "latestMonthEnd": "2026-05-01",
+        "lastTransactionDate": "2026-06-27",
+        "latestMonthStart": "2026-06-01",
+        "latestMonthEnd": "2026-07-01",
         "accounts": [{"account": "AED-SYNTH-001", "currencies": ["AED"]}],
     }
-    assert transactions.json()["total"] == 28
+    assert transactions.json()["total"] == 41
     assert {
         item["transaction_date"] for item in transactions.json()["items"]
     } >= {"2026-01-01", "2026-04-30"}
@@ -94,9 +94,6 @@ def test_demo_reset_builds_meaningful_enrichment_evidence(tmp_path: Path) -> Non
         for item in merchant_evidence
         if item["status"] == "confirmed"
     }
-    unresolved_descriptions = {
-        item["description"] for item in transactions if item["state"] == "unresolved"
-    }
     streambox = sorted(
         (item for item in transactions if item["merchant"] == "Streambox"),
         key=lambda item: item["transaction_date"],
@@ -104,8 +101,11 @@ def test_demo_reset_builds_meaningful_enrichment_evidence(tmp_path: Path) -> Non
     duplicates = [item for item in review if item["kind"] == "duplicate"]
 
     assert confirmed_names == {
+        "Account transfer",
         "Brew Lab",
+        "Harbor Pharmacy",
         "MetroMart",
+        "Nova Bazaar",
         "Orbit Fuel",
         "PixelBooks",
         "Quick Cart",
@@ -116,16 +116,21 @@ def test_demo_reset_builds_meaningful_enrichment_evidence(tmp_path: Path) -> Non
         "Dining",
         "Entertainment",
         "Groceries",
+        "Marketplace",
+        "Pharmacy",
         "Shopping",
         "Transport",
+        "Transfers",
     }
-    assert {"HBR PHARM", "NOVA BAZAAR"} <= unresolved_descriptions
-    assert len(streambox) == 4
+    assert all(item["merchant"] or item["counterparty"] for item in transactions)
+    assert len(streambox) == 6
     assert [item["transaction_date"] for item in streambox] == [
         "2026-01-03",
         "2026-02-03",
         "2026-03-03",
         "2026-04-03",
+        "2026-05-03",
+        "2026-06-03",
     ]
     assert max(item["amount_minor"] for item in streambox) * 10 >= (
         max(item["amount_minor"] for item in streambox)
@@ -134,8 +139,8 @@ def test_demo_reset_builds_meaningful_enrichment_evidence(tmp_path: Path) -> Non
     assert len(recurring) == 1
     assert recurring[0]["label"] == "Streambox"
     assert recurring[0]["cadence"] == "monthly"
-    assert recurring[0]["evidence"]["observation_count"] == 4
-    assert len(recurring[0]["transaction_ids"]) == 4
+    assert recurring[0]["evidence"]["observation_count"] == 6
+    assert len(recurring[0]["transaction_ids"]) == 6
     assert len(duplicates) == 1
     duplicate = duplicates[0]
     duplicate_rows = [
@@ -148,6 +153,22 @@ def test_demo_reset_builds_meaningful_enrichment_evidence(tmp_path: Path) -> Non
     assert comparison.status_code == 200
     assert comparison.json()["difference_net_amount_minor"] != 0
     assert comparison.json()["contributions"]
+
+
+def test_demo_reset_meets_the_full_insight_contract(tmp_path: Path) -> None:
+    database_path = tmp_path / "spend-memory.duckdb"
+    client = TestClient(create_app(database_path, tmp_path / "data"))
+
+    assert client.post("/api/v1/demo/reset").status_code == 200
+    rows = client.get("/api/v1/transactions?limit=100").json()["items"]
+    review = client.get("/api/v1/review?limit=100").json()["items"]
+    monthly = client.get("/api/v1/monthly-insights").json()["months"]
+
+    assert len({row["transaction_date"][:7] for row in rows}) >= 6
+    assert all(row["merchant"] or row["counterparty"] for row in rows)
+    assert client.get("/api/v1/recurring?limit=100").json()["total"] >= 1
+    assert {item["kind"] for item in review} >= {"duplicate", "unusual_spend"}
+    assert monthly
 
 
 def test_demo_reset_twice_does_not_duplicate_seeded_records(tmp_path: Path) -> None:
@@ -179,8 +200,8 @@ def test_demo_reset_twice_does_not_duplicate_seeded_records(tmp_path: Path) -> N
             """
         ).fetchone()
 
-    assert counts == (1, 28, 6, 7, 6, 6, 6)
-    assert distinct_counts == (6, 7, 6)
+    assert counts == (1, 41, 9, 13, 9, 9, 9)
+    assert distinct_counts == (9, 13, 9)
 
 
 def test_demo_reset_rejects_a_user_imported_canonical_csv(tmp_path: Path) -> None:

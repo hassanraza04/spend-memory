@@ -7,6 +7,7 @@ from typing import Annotated
 import duckdb
 from fastapi import Depends, Request
 
+from spend_memory.enrichment.models import SearchQuery
 from spend_memory.enrichment.repository import EnrichmentRepository
 from spend_memory.ingestion.parsers.canonical_csv import CanonicalCsvParser
 from spend_memory.ingestion.parsers.synthetic_pdf_a import SyntheticAedTabularPdfParser
@@ -38,15 +39,21 @@ class LocalDataService:
             if non_demo_import is not None:
                 raise ValueError("non_demo_imports_present")
         self.delete()
-        service = get_ingestion_service(self.settings)
-        result = service.import_document(
-            document=_DEMO_DOCUMENT,
-            filename="aed_january_2026.csv",
-            declared_mime_type="text/csv",
-        )
-        service.repository.mark_document_as_demo(result.document_id)
-        _seed_demo_enrichment(EnrichmentRepository(self.settings.database_path))
-        self.refresh.refresh()
+        try:
+            service = get_ingestion_service(self.settings)
+            result = service.import_document(
+                document=_DEMO_DOCUMENT,
+                filename="aed_demo_insights_2026.csv",
+                declared_mime_type="text/csv",
+            )
+            service.repository.mark_document_as_demo(result.document_id)
+            repository = EnrichmentRepository(self.settings.database_path)
+            _seed_demo_enrichment(repository)
+            self.refresh.refresh()
+            _verify_demo_quality(repository)
+        except Exception:  # noqa: BLE001 - clear incomplete demo workspaces safely
+            self.delete()
+            raise ValueError("demo_quality_check_failed") from None
 
     def delete(self) -> None:
         root = _safe_local_path(self.settings.app_data_root, self.settings.app_data_root)
@@ -139,9 +146,27 @@ def _seed_demo_enrichment(repository: EnrichmentRepository) -> None:
         repository.assign_merchant_category(merchant.merchant_id, category.category_id)
 
 
+def _verify_demo_quality(repository: EnrichmentRepository) -> None:
+    rows = repository.list_search_rows()
+    review_kinds = {item.kind for item in repository.list_review_evidence()}
+    has_six_months = len({row.transaction.transaction_date.replace(day=1) for row in rows}) >= 6
+    if not (
+        has_six_months
+        and rows
+        and all(row.merchant_name or row.counterparty_label for row in rows)
+        and repository.list_recurring_evidence()
+        and {"duplicate", "unusual_spend"} <= review_kinds
+        and repository.list_monthly_insights(SearchQuery())
+    ):
+        raise ValueError("demo_quality_check_failed")
+
+
 _DEMO_MERCHANTS = (
+    ("Account transfer", ("INCOMING TRANSFER", "BANK TRANSFER CREDIT", "TRANSFER RECEIVED"), "Transfers"),
     ("Brew Lab", ("BREW-LAB",), "Dining"),
+    ("Harbor Pharmacy", ("HBR PHARM", "HARBOR PHARMACY"), "Pharmacy"),
     ("MetroMart", ("METROMART POS", "METRO MART MARKET"), "Groceries"),
+    ("Nova Bazaar", ("NOVA BAZAAR",), "Marketplace"),
     ("Orbit Fuel", ("ORBIT FUEL",), "Transport"),
     ("PixelBooks", ("PXLBKS",), "Books"),
     ("Quick Cart", ("QKCRT",), "Shopping"),
@@ -171,6 +196,7 @@ _DEMO_DOCUMENT = (
     b"SYN-00018,2026-03-12,AED-SYNTH-001,AED,-13900,METROMART POS,debit\n"
     b"SYN-00019,2026-03-19,AED-SYNTH-001,AED,-12297,ORBIT FUEL,debit\n"
     b"SYN-00020,2026-03-26,AED-SYNTH-001,AED,-3056,PXLBKS,debit\n"
+    b"SYN-00029,2026-03-27,AED-SYNTH-001,AED,-9000,QKCRT*ONLINE,debit\n"
     b"SYN-00021,2026-03-30,AED-SYNTH-001,AED,-2400,HBR PHARM,debit\n"
     b"SYN-00022,2026-04-01,AED-SYNTH-001,AED,12500,TRANSFER RECEIVED,credit\n"
     b"SYN-00023,2026-04-03,AED-SYNTH-001,AED,-3025,STREAMBOX MONTHLY,debit\n"
@@ -179,4 +205,16 @@ _DEMO_DOCUMENT = (
     b"SYN-00026,2026-04-12,AED-SYNTH-001,AED,-12500,METRO MART MARKET,debit\n"
     b"SYN-00027,2026-04-20,AED-SYNTH-001,AED,-26920,QKCRT*ONLINE,debit\n"
     b"SYN-00028,2026-04-30,AED-SYNTH-001,AED,-17800,NOVA BAZAAR,debit\n"
+    b"SYN-00030,2026-05-01,AED-SYNTH-001,AED,13000,TRANSFER RECEIVED,credit\n"
+    b"SYN-00031,2026-05-03,AED-SYNTH-001,AED,-3000,STREAMBOX MONTHLY,debit\n"
+    b"SYN-00032,2026-05-07,AED-SYNTH-001,AED,-1650,BREW-LAB,debit\n"
+    b"SYN-00033,2026-05-12,AED-SYNTH-001,AED,-11800,METROMART POS,debit\n"
+    b"SYN-00034,2026-05-18,AED-SYNTH-001,AED,-12800,ORBIT FUEL,debit\n"
+    b"SYN-00035,2026-05-27,AED-SYNTH-001,AED,-10000,QKCRT*ONLINE,debit\n"
+    b"SYN-00036,2026-06-01,AED-SYNTH-001,AED,13500,TRANSFER RECEIVED,credit\n"
+    b"SYN-00037,2026-06-03,AED-SYNTH-001,AED,-3020,STREAMBOX MONTHLY,debit\n"
+    b"SYN-00038,2026-06-07,AED-SYNTH-001,AED,-1400,BREW-LAB,debit\n"
+    b"SYN-00039,2026-06-12,AED-SYNTH-001,AED,-12200,METROMART POS,debit\n"
+    b"SYN-00040,2026-06-18,AED-SYNTH-001,AED,-13000,ORBIT FUEL,debit\n"
+    b"SYN-00041,2026-06-27,AED-SYNTH-001,AED,-100000,QKCRT*ONLINE,debit\n"
 )
