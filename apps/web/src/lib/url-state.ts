@@ -68,9 +68,14 @@ const fieldForKey = {
 
 const views: readonly WorkspaceView[] = ["this-month", "all-activity", "people-places", "patterns", "compare", "data"];
 
-export function workspaceStateFrom(params: URLSearchParams): WorkspaceState {
+export function workspaceStateFrom(
+  params: URLSearchParams,
+  view = workspaceViewFrom(params),
+): WorkspaceState {
+  const prefix = `${view}_`;
+  const hasScopedState = stateKeys.some((key) => params.has(`${prefix}${key}`));
   return stateKeys.reduce<WorkspaceState>((state, key) => {
-    const value = params.get(key);
+    const value = params.get(hasScopedState ? `${prefix}${key}` : key);
     if (value) state[fieldForKey[key]] = value;
     return state;
   }, {});
@@ -81,7 +86,7 @@ export function toWorkspaceHref(state: WorkspaceState, view: WorkspaceView): str
   for (const key of stateKeys) {
     const field = fieldForKey[key];
     const value = state[field];
-    if (value) params.set(key, value);
+    if (value) params.set(`${view}_${key}`, value);
   }
   return `?${params.toString()}`;
 }

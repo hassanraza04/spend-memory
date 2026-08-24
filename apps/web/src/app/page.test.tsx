@@ -20,10 +20,11 @@ describe("home page", () => {
   });
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-  it("opens with the monthly question and the first-run choices", () => {
+  it("shows first-run choices only after the local workspace check completes", async () => {
     render(<Page />);
 
-    expect(screen.getByRole("heading", { name: "What happened this month?" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Opening your activity" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "What happened this month?" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Import a statement" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Explore the synthetic demo" })).toBeTruthy();
   });
@@ -147,7 +148,7 @@ describe("home page", () => {
     }));
 
     render(<Page />);
-    const demo = screen.getByRole("button", { name: "Explore the synthetic demo" });
+    const demo = await screen.findByRole("button", { name: "Explore the synthetic demo" });
     await waitFor(() => expect(demo).toHaveProperty("disabled", false));
     fireEvent.click(demo);
 
@@ -392,7 +393,7 @@ describe("home page", () => {
     expect(requests.some((path) => path.includes("/categories"))).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Show activity" }));
     expect(await screen.findByRole("heading", { name: "All activity" })).toBeTruthy();
-    expect(window.location.search).toBe("?view=all-activity&after=2026-04-01&before=2026-05-01&account=Daily&currency=AED&merchant=MetroMart&category=Groceries&direction=debit&amount_min_minor=500&amount_max_minor=30000&sort=amount&order=desc&limit=25");
+    expect(window.location.search).toBe("?view=all-activity&all-activity_merchant=MetroMart");
   });
 
   it("never opens selected source evidence in people and places", async () => {

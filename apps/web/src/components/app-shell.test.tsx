@@ -67,13 +67,13 @@ describe("AppShell", () => {
     expect(screen.getByText("Synthetic demo")).toBeTruthy();
   });
 
-  it("keeps the live explicit scope when a section link was rendered before hydration", () => {
+  it("does not carry the current section scope into another section", () => {
     render(<AppShell>Record</AppShell>);
     window.history.replaceState({}, "", "/?after=2024-01-01&before=2024-04-01");
 
     const patterns = screen.getByRole("link", { name: "Patterns" });
     fireEvent.click(patterns);
 
-    expect(patterns.getAttribute("href")).toBe("?view=patterns&after=2024-01-01&before=2024-04-01");
+    expect(patterns.getAttribute("href")).toBe("?view=patterns");
   });
 });

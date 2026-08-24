@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 
-import { toWorkspaceHref, workspaceStateFrom, workspaceViewFrom, type WorkspaceView } from "../lib/url-state";
+import { toWorkspaceHref, workspaceViewFrom, type WorkspaceView } from "../lib/url-state";
 import { ThemeToggle } from "./theme-toggle";
 
 const sections: readonly [WorkspaceView, string][] = [
@@ -14,8 +14,8 @@ const sections: readonly [WorkspaceView, string][] = [
   ["data", "Data"],
 ];
 
-function keepLiveScope(event: MouseEvent<HTMLAnchorElement>, view: WorkspaceView) {
-  event.currentTarget.setAttribute("href", toWorkspaceHref(workspaceStateFrom(new URLSearchParams(window.location.search)), view));
+function keepDestinationScope(event: MouseEvent<HTMLAnchorElement>, view: WorkspaceView) {
+  event.currentTarget.setAttribute("href", toWorkspaceHref({}, view));
 }
 
 function subscribeToNothing() {
@@ -40,13 +40,12 @@ function demoIsActive() {
 
 export function AppShell({ children }: Readonly<{ children: ReactNode }>) {
   const params = new URLSearchParams(useSyncExternalStore(subscribeToNothing, browserSearch, serverSearch));
-  const state = workspaceStateFrom(params);
   const activeView = workspaceViewFrom(params);
 
   return (
     <div className="app-shell">
       <header className="masthead">
-        <a className="wordmark" href={toWorkspaceHref(state, "this-month")} aria-label="Spend Memory home" onClick={(event) => keepLiveScope(event, "this-month")}>
+        <a className="wordmark" href={toWorkspaceHref({}, "this-month")} aria-label="Spend Memory home" onClick={(event) => keepDestinationScope(event, "this-month")}>
           <span>Spend</span> Memory
         </a>
         {typeof window !== "undefined" && demoIsActive() && <p className="demo-label">Synthetic demo</p>}
@@ -54,7 +53,7 @@ export function AppShell({ children }: Readonly<{ children: ReactNode }>) {
       </header>
       <nav className="section-strip" aria-label="Workspace sections">
         {sections.map(([view, label]) => (
-          <a key={view} href={toWorkspaceHref(state, view)} aria-current={activeView === view ? "page" : undefined} onClick={(event) => keepLiveScope(event, view)}>
+          <a key={view} href={toWorkspaceHref({}, view)} aria-current={activeView === view ? "page" : undefined} onClick={(event) => keepDestinationScope(event, view)}>
             {label}
           </a>
         ))}

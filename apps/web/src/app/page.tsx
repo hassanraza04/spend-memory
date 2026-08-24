@@ -51,8 +51,8 @@ function scopeHeading(state: WorkspaceState): string {
 }
 
 export default function Page() {
-  const [state, setState] = useState<WorkspaceState>(() => typeof window === "undefined" ? {} : workspaceStateFrom(new URLSearchParams(window.location.search)));
   const view = typeof window === "undefined" ? "this-month" : workspaceViewFrom(new URLSearchParams(window.location.search));
+  const [state, setState] = useState<WorkspaceState>(() => typeof window === "undefined" ? {} : workspaceStateFrom(new URLSearchParams(window.location.search), view));
   const stateRef = useRef(state);
   const shouldDefaultScope = useRef(!state.after && !state.before);
   const activityLoad = useRef(0);
@@ -131,7 +131,7 @@ export default function Page() {
   }, [activityRevision, hasWorkspace, state, view, workspaceContext]);
 
   function changeScope(patch: Partial<WorkspaceState>, nextView = view) {
-    const next = mergeWorkspaceState(state, patch);
+    const next = mergeWorkspaceState(nextView === view ? state : {}, patch);
     if ((state.after || state.before) && !next.after && !next.before) shouldDefaultScope.current = false;
     window.history.pushState({}, "", toWorkspaceHref(next, nextView));
     setSelected(null);
@@ -177,7 +177,7 @@ export default function Page() {
   const comparisonView = <ComparisonView accounts={workspaceContext?.accounts ?? []} account={state.account} currency={state.currency} scope={scope} hasWorkspace={hasWorkspace === true} hasPreviousPeriod={Object.keys(currentComparisonScope).length > 0 && !currentComparisonError?.missingPrevious} comparison={comparison?.key === currentComparisonKey ? comparison.value : undefined} loadError={currentComparisonError?.message} onScopeChange={changeScope} />;
   return (
     <AppShell>
-      {view === "data" && hasWorkspace !== false ? <DataView scope={apiScope(state)} onDeleted={leaveDemoWorkspace} /> : view === "compare" && hasWorkspace === false ? comparisonView : !hasRecord ? <FirstRun ready={hasWorkspace !== null} onReady={refreshWorkspaceContext} /> : <>
+      {view === "data" && hasWorkspace !== false ? <DataView scope={apiScope(state)} onDeleted={leaveDemoWorkspace} /> : view === "compare" && hasWorkspace === false ? comparisonView : hasWorkspace === null ? <section className="record-view" aria-busy="true"><p className="eyebrow">Loading local record</p><h1>Opening your activity</h1></section> : !hasRecord ? <FirstRun ready onReady={refreshWorkspaceContext} /> : <>
         {view === "this-month" && <MonthOverview lens={lens} state={state} scope={scope} />}
         {view === "all-activity" && <section className="view-intro"><p className="eyebrow">Your private record</p><h1>All activity</h1><p className="scope-note">Scope: {scope}</p><p className="intro">Search a person, account, place, or anything else you remember.</p></section>}
         {view === "people-places" && <MerchantView scope={scope} flows={lens.lens} peoplePlaces={peoplePlaces} onShowActivity={(patch) => changeScope(patch, "all-activity")} loadError={peoplePlacesError} />}

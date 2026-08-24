@@ -3,14 +3,21 @@ import { describe, expect, it } from "vitest";
 import { mergeWorkspaceState, toWorkspaceHref, withDefaultMonthRange, workspaceStateFrom } from "./url-state";
 
 describe("workspace URL state", () => {
-  it("keeps active scope while switching views", () => {
-    const state = workspaceStateFrom(
-      new URLSearchParams("after=2026-08-01&before=2026-09-01&account=Current&currency=PKR&q=ali&counterparty=Ali&status=suggested&amount_min_minor=500&amount_max_minor=9000&sort=amount&order=asc&limit=25&offset=50&selected=11111111-1111-1111-1111-111111111111"),
+  it("keeps each view's state isolated while retaining legacy links", () => {
+    const params = new URLSearchParams(
+      "view=all-activity&all-activity_after=2026-08-01&all-activity_before=2026-09-01&all-activity_q=ali",
     );
 
-    expect(toWorkspaceHref(state, "people-places")).toBe(
-      "?view=people-places&after=2026-08-01&before=2026-09-01&account=Current&currency=PKR&q=ali&counterparty=Ali&status=suggested&amount_min_minor=500&amount_max_minor=9000&sort=amount&order=asc&limit=25&offset=50&selected=11111111-1111-1111-1111-111111111111",
+    expect(workspaceStateFrom(params, "all-activity")).toEqual({
+      after: "2026-08-01", before: "2026-09-01", query: "ali",
+    });
+    expect(workspaceStateFrom(params, "people-places")).toEqual({});
+    expect(toWorkspaceHref({ query: "Ali" }, "people-places")).toBe(
+      "?view=people-places&people-places_q=Ali",
     );
+    expect(workspaceStateFrom(new URLSearchParams("q=legacy"), "patterns")).toEqual({
+      query: "legacy",
+    });
   });
 
   it("keeps the active range while replacing a filter and clearing a selection", () => {
