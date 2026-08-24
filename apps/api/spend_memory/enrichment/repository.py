@@ -218,6 +218,9 @@ class EnrichmentRepository:
                     FROM transaction_counterparty_assignments AS assignments
                     JOIN analytics.mart_transactions AS transactions
                         USING (raw_transaction_id)
+                    LEFT JOIN transaction_insight_states AS insight
+                        USING (raw_transaction_id)
+                    WHERE coalesce(insight.state, 'included') = 'included'
                     """
                 ).fetchall()
         except duckdb.CatalogException as error:
@@ -238,7 +241,10 @@ class EnrichmentRepository:
                     FROM analytics.mart_transactions AS transactions
                     JOIN transaction_counterparty_assignments AS assignments
                         USING (raw_transaction_id)
+                    LEFT JOIN transaction_insight_states AS insight
+                        USING (raw_transaction_id)
                     WHERE assignments.counterparty_id = ?
+                        AND coalesce(insight.state, 'included') = 'included'
                     ORDER BY transactions.transaction_date, transactions.raw_transaction_id
                     """,
                     [counterparty_id],
@@ -582,7 +588,10 @@ class EnrichmentRepository:
                     """
                     SELECT raw_transaction_id, account_identity, transaction_date,
                         description, currency, amount_minor, direction
-                    FROM analytics.mart_transactions
+                    FROM analytics.mart_transactions AS transactions
+                    LEFT JOIN transaction_insight_states AS insight
+                        USING (raw_transaction_id)
+                    WHERE coalesce(insight.state, 'included') = 'included'
                     ORDER BY transaction_date, raw_transaction_id
                     """
                 ).fetchall()
@@ -614,12 +623,21 @@ class EnrichmentRepository:
         try:
             with duckdb.connect(str(self.database_path), read_only=True) as connection:
                 first_date, last_date = connection.execute(
-                    "SELECT min(transaction_date), max(transaction_date) FROM analytics.mart_transactions"
+                    """
+                    SELECT min(transactions.transaction_date), max(transactions.transaction_date)
+                    FROM analytics.mart_transactions AS transactions
+                    LEFT JOIN transaction_insight_states AS insight
+                        USING (raw_transaction_id)
+                    WHERE coalesce(insight.state, 'included') = 'included'
+                    """
                 ).fetchone()
                 rows = connection.execute(
                     """
                     SELECT account_identity, currency
-                    FROM analytics.mart_transactions
+                    FROM analytics.mart_transactions AS transactions
+                    LEFT JOIN transaction_insight_states AS insight
+                        USING (raw_transaction_id)
+                    WHERE coalesce(insight.state, 'included') = 'included'
                     GROUP BY account_identity, currency
                     ORDER BY account_identity, currency
                     """
@@ -941,6 +959,9 @@ class EnrichmentRepository:
                         USING (raw_transaction_id)
                     LEFT JOIN merchants
                         ON merchants.merchant_id = annotations.merchant_id
+                    LEFT JOIN transaction_insight_states AS insight
+                        USING (raw_transaction_id)
+                    WHERE coalesce(insight.state, 'included') = 'included'
                     ORDER BY transactions.transaction_date, transactions.raw_transaction_id
                     """
                 ).fetchall()
@@ -973,6 +994,14 @@ class EnrichmentRepository:
                         ON state.active_generation_id = candidates.generation_id
                     LEFT JOIN merchants
                         ON merchants.merchant_id = candidates.merchant_id
+                    WHERE NOT EXISTS (
+                        SELECT 1
+                        FROM recurring_candidate_members AS members
+                        LEFT JOIN transaction_insight_states AS insight
+                            ON insight.raw_transaction_id = members.raw_transaction_id
+                        WHERE members.recurring_candidate_id = candidates.recurring_candidate_id
+                            AND coalesce(insight.state, 'included') = 'excluded'
+                    )
                     ORDER BY candidates.first_transaction_date, candidates.recurring_candidate_id
                     """
                 ).fetchall()
@@ -983,7 +1012,10 @@ class EnrichmentRepository:
                         FROM recurring_candidate_members AS members
                         JOIN analytics.mart_transactions AS transactions
                             USING (raw_transaction_id)
+                        LEFT JOIN transaction_insight_states AS insight
+                            USING (raw_transaction_id)
                         WHERE members.recurring_candidate_id = ?
+                            AND coalesce(insight.state, 'included') = 'included'
                         ORDER BY transactions.transaction_date, members.raw_transaction_id
                         """,
                         [candidate_id],
@@ -1019,6 +1051,12 @@ class EnrichmentRepository:
                         ON first_transaction.raw_transaction_id = candidates.first_raw_transaction_id
                     JOIN analytics.mart_transactions AS second_transaction
                         ON second_transaction.raw_transaction_id = candidates.second_raw_transaction_id
+                    LEFT JOIN transaction_insight_states AS first_insight
+                        ON first_insight.raw_transaction_id = candidates.first_raw_transaction_id
+                    LEFT JOIN transaction_insight_states AS second_insight
+                        ON second_insight.raw_transaction_id = candidates.second_raw_transaction_id
+                    WHERE coalesce(first_insight.state, 'included') = 'included'
+                        AND coalesce(second_insight.state, 'included') = 'included'
                     ORDER BY candidates.duplicate_candidate_id
                     """
                 ).fetchall()
@@ -1030,6 +1068,9 @@ class EnrichmentRepository:
                     FROM unusual_spend_candidates AS candidates
                     JOIN analytics.mart_transactions AS transactions
                         USING (raw_transaction_id)
+                    LEFT JOIN transaction_insight_states AS insight
+                        USING (raw_transaction_id)
+                    WHERE coalesce(insight.state, 'included') = 'included'
                     ORDER BY candidates.unusual_candidate_id
                     """
                 ).fetchall()
@@ -1081,8 +1122,11 @@ class EnrichmentRepository:
                             ON state.active_generation_id = candidates.generation_id
                         GROUP BY members.raw_transaction_id
                     ) AS recurring USING (raw_transaction_id)
+                    LEFT JOIN transaction_insight_states AS insight
+                        USING (raw_transaction_id)
                     WHERE transactions.transaction_date >= ? AND transactions.transaction_date < ?
                         AND transactions.account_identity = ? AND transactions.currency = ?
+                        AND coalesce(insight.state, 'included') = 'included'
                     ORDER BY transactions.transaction_date, transactions.raw_transaction_id
                     """,
                     [start, end, account, currency],
