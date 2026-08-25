@@ -317,9 +317,9 @@ def test_people_places_groups_confirmed_merchants_and_keeps_unresolved_labels_se
     all_january = _client(tmp_path, _GroupedEntities()).get(
         "/api/v1/people-places?after=2026-01-01&before=2026-02-01"
     )
-    assert [item["kind"] for item in all_january.json()["items"]] == ["place", "unresolved"]
-    unresolved = all_january.json()["items"][1]
-    assert unresolved["label"] == "Unresolved statement label"
+    assert [item["kind"] for item in all_january.json()["items"]] == ["unresolved", "place"]
+    unresolved = all_january.json()["items"][0]
+    assert unresolved["label"] == "Bank Transfer 91"
     assert unresolved["transactionCount"] == 2
     assert "description" not in unresolved
     assert "descriptor" not in unresolved

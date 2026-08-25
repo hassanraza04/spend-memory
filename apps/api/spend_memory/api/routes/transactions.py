@@ -17,6 +17,7 @@ from spend_memory.api.errors import ApiError
 from spend_memory.enrichment.models import SearchQuery
 from spend_memory.enrichment.repository import EnrichmentRepository
 from spend_memory.enrichment.search import SearchRow, search_transactions
+from spend_memory.enrichment.statement_labels import statement_label
 
 router = APIRouter()
 
@@ -39,7 +40,7 @@ def serialize_transaction(row: SearchRow) -> TransactionResponse:
         amount_minor=transaction.amount_minor,
         direction=transaction.direction,
         merchant_id=row.merchant_id,
-        merchant=row.merchant_name,
+        merchant=row.merchant_name or statement_label(transaction.description),
         category=row.category.category_label,
         counterparty=row.counterparty_label,
         state=row.state,

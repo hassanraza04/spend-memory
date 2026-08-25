@@ -1,4 +1,5 @@
 "use client";
+/* eslint-disable no-unused-vars -- the base ESLint preset does not understand TypeScript callback parameter names. */
 
 import { useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 
@@ -14,8 +15,10 @@ const sections: readonly [WorkspaceView, string][] = [
   ["data", "Data"],
 ];
 
-function keepDestinationScope(event: MouseEvent<HTMLAnchorElement>, view: WorkspaceView) {
-  event.currentTarget.setAttribute("href", toWorkspaceHref({}, view));
+function navigateWithinWorkspace(event: MouseEvent<HTMLAnchorElement>, view: WorkspaceView, onNavigate?: (view: WorkspaceView) => void) {
+  if (!onNavigate || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  onNavigate(view);
 }
 
 function subscribeToNothing() {
@@ -38,14 +41,14 @@ function demoIsActive() {
   }
 }
 
-export function AppShell({ children }: Readonly<{ children: ReactNode }>) {
+export function AppShell({ children, onNavigate }: Readonly<{ children: ReactNode; onNavigate?: (view: WorkspaceView) => void }>) {
   const params = new URLSearchParams(useSyncExternalStore(subscribeToNothing, browserSearch, serverSearch));
   const activeView = workspaceViewFrom(params);
 
   return (
     <div className="app-shell">
       <header className="masthead">
-        <a className="wordmark" href={toWorkspaceHref({}, "this-month")} aria-label="Spend Memory home" onClick={(event) => keepDestinationScope(event, "this-month")}>
+        <a className="wordmark" href={toWorkspaceHref({}, "this-month")} aria-label="Spend Memory home" onClick={(event) => navigateWithinWorkspace(event, "this-month", onNavigate)}>
           <span>Spend</span> Memory
         </a>
         {typeof window !== "undefined" && demoIsActive() && <p className="demo-label">Synthetic demo</p>}
@@ -53,7 +56,7 @@ export function AppShell({ children }: Readonly<{ children: ReactNode }>) {
       </header>
       <nav className="section-strip" aria-label="Workspace sections">
         {sections.map(([view, label]) => (
-          <a key={view} href={toWorkspaceHref({}, view)} aria-current={activeView === view ? "page" : undefined} onClick={(event) => keepDestinationScope(event, view)}>
+          <a key={view} href={toWorkspaceHref({}, view)} aria-current={activeView === view ? "page" : undefined} onClick={(event) => navigateWithinWorkspace(event, view, onNavigate)}>
             {label}
           </a>
         ))}

@@ -56,6 +56,48 @@ describe("home page", () => {
     expect(replaceState).toHaveBeenCalledOnce();
   });
 
+  it("keeps All activity unbounded until the user chooses a period", async () => {
+    window.history.replaceState({}, "", "/?view=all-activity");
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((url) => {
+      const path = String(url);
+      requests.push(path);
+      return Promise.resolve(new Response(JSON.stringify(
+        path.includes("/lens")
+          ? { lens: [], trend: [] }
+          : { items: [], total: 1, limit: path.includes("limit=1") ? 1 : 50, offset: 0 },
+      ), { status: 200 }));
+    }));
+
+    render(<Page />);
+
+    expect(await screen.findByRole("heading", { name: "All activity" })).toBeTruthy();
+    expect(requests).toContain("/api/v1/transactions");
+    expect(requests).not.toContain("/api/v1/workspace-context");
+    expect(requests).not.toContain("/api/v1/transactions?after=2026-04-01&before=2026-05-01");
+    expect(window.location.search).toBe("?view=all-activity");
+  });
+
+  it("changes tabs without returning to the opening screen", async () => {
+    window.history.replaceState({}, "", "/?after=2026-04-01&before=2026-05-01");
+    const transaction = {
+      transaction_id: "00000000-0000-0000-0000-000000000099", transaction_date: "2026-04-10", account: "Daily", description: "Tab switch activity", currency: "AED", amount_minor: 1200, direction: "debit", merchant: "MetroMart", category: "Groceries", counterparty: null, state: "confirmed", source: { document: "april.csv", ordinal: 1, page: null, row: 2, text: "Tab switch activity", extraction_confidence: 0.98 },
+    };
+    vi.stubGlobal("fetch", vi.fn((url) => Promise.resolve(new Response(JSON.stringify(
+      String(url).includes("/lens")
+        ? { lens: [], trend: [] }
+        : { items: [transaction], total: 1, limit: String(url).includes("limit=1") ? 1 : 50, offset: 0 },
+    ), { status: 200 }))));
+
+    render(<Page />);
+
+    await screen.findByText("MetroMart");
+    fireEvent.click(screen.getByRole("link", { name: "All activity" }));
+
+    expect(await screen.findByRole("heading", { name: "All activity" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Opening your activity" })).toBeNull();
+  });
+
   it("loads a partial URL range without waiting for workspace context", async () => {
     window.history.replaceState({}, "", "/?after=2026-04-01");
     const transaction = {

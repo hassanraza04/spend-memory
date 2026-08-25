@@ -27,6 +27,7 @@ from spend_memory.enrichment.counterparties import summarize_lens
 from spend_memory.enrichment.models import SearchQuery
 from spend_memory.enrichment.repository import EnrichmentRepository
 from spend_memory.enrichment.search import SearchRow
+from spend_memory.enrichment.statement_labels import statement_label
 from spend_memory.local_refresh import LocalRefreshError, LocalWorkspaceRefresh
 
 router = APIRouter()
@@ -120,7 +121,7 @@ def _people_places(
             label, status = row.merchant_name, "confirmed"
         else:
             identity = ("unresolved", row.transaction.normalized_description)
-            label, status = "Unresolved statement label", "unresolved"
+            label, status = statement_label(row.transaction.description), "unresolved"
         groups.setdefault(identity, (label, status, []))[2].append(row)
 
     items = []

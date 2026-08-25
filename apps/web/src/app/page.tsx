@@ -14,7 +14,7 @@ import { DataView } from "../components/data-view";
 import { SourcePanel } from "../components/source-panel";
 import { TransactionLedger } from "../components/transaction-ledger";
 import { ApiClient, ApiClientError, localErrorMessage, type MonthlyInsights, type Page as ApiPage, type PeoplePlace, type PeriodExplanation, type RecurringCandidate, type ReviewCandidate, type Transaction, type WorkspaceContext, type WorkspaceLens } from "../lib/api";
-import { mergeWorkspaceState, toWorkspaceHref, workspaceStateFrom, workspaceViewFrom, type WorkspaceState } from "../lib/url-state";
+import { mergeWorkspaceState, toWorkspaceHref, workspaceStateFrom, workspaceViewFrom, type WorkspaceState, type WorkspaceView } from "../lib/url-state";
 
 const api = new ApiClient();
 const demoWorkspaceKey = "spend-memory-demo-workspace";
@@ -51,12 +51,16 @@ function scopeHeading(state: WorkspaceState): string {
 }
 
 export default function Page() {
-  const view = typeof window === "undefined" ? "this-month" : workspaceViewFrom(new URLSearchParams(window.location.search));
-  const [state, setState] = useState<WorkspaceState>(() => typeof window === "undefined" ? {} : workspaceStateFrom(new URLSearchParams(window.location.search), view));
+  const [view, setView] = useState<WorkspaceView>(() => typeof window === "undefined" ? "this-month" : workspaceViewFrom(new URLSearchParams(window.location.search)));
+  const [state, setState] = useState<WorkspaceState>(() => {
+    if (typeof window === "undefined") return {};
+    const params = new URLSearchParams(window.location.search);
+    return workspaceStateFrom(params, workspaceViewFrom(params));
+  });
   const stateRef = useRef(state);
-  const shouldDefaultScope = useRef(!state.after && !state.before);
+  const shouldDefaultScope = useRef(view === "this-month" && !state.after && !state.before);
   const activityLoad = useRef(0);
-  const [contextReady, setContextReady] = useState(() => Boolean((state.after || state.before) && view !== "compare"));
+  const [contextReady, setContextReady] = useState(() => view !== "this-month" || Boolean(state.after || state.before));
   const [workspaceContext, setWorkspaceContext] = useState<WorkspaceContext>();
   const [transactions, setTransactions] = useState<ApiPage<Transaction> | null>(null);
   const [lens, setLens] = useState<WorkspaceLens | null>(null);
@@ -78,14 +82,36 @@ export default function Page() {
   useEffect(() => { stateRef.current = state; }, [state]);
 
   useEffect(() => {
-    if (!shouldDefaultScope.current && view !== "compare") { setContextReady(true); return; }
+    const syncFromLocation = () => {
+      const params = new URLSearchParams(window.location.search);
+      const nextView = workspaceViewFrom(params);
+      const nextState = workspaceStateFrom(params, nextView);
+      shouldDefaultScope.current = nextView === "this-month" && !nextState.after && !nextState.before;
+      setSelected(null);
+      setView(nextView);
+      setState(nextState);
+      setContextReady(nextView !== "this-month" || Boolean(nextState.after || nextState.before));
+    };
+    window.addEventListener("popstate", syncFromLocation);
+    return () => window.removeEventListener("popstate", syncFromLocation);
+  }, []);
+
+  useEffect(() => {
+    if (view !== "this-month" && view !== "compare") {
+      queueMicrotask(() => setContextReady(true));
+      return;
+    }
+    if (view === "this-month" && !shouldDefaultScope.current) {
+      queueMicrotask(() => setContextReady(true));
+      return;
+    }
     let current = true;
     void api.getWorkspaceContext().then((context) => {
       if (!current) return;
       setWorkspaceContext(context);
       const currentState = stateRef.current;
       let next = currentState;
-      if (shouldDefaultScope.current && !currentState.after && !currentState.before && context.latestMonthStart && context.latestMonthEnd) {
+      if (view === "this-month" && shouldDefaultScope.current && !currentState.after && !currentState.before && context.latestMonthStart && context.latestMonthEnd) {
         next = { ...next, after: context.latestMonthStart, before: context.latestMonthEnd };
         shouldDefaultScope.current = false;
       }
@@ -142,10 +168,23 @@ export default function Page() {
 
   function changeScope(patch: Partial<WorkspaceState>, nextView = view) {
     const next = mergeWorkspaceState(nextView === view ? state : {}, patch);
-    if ((state.after || state.before) && !next.after && !next.before) shouldDefaultScope.current = false;
+    shouldDefaultScope.current = nextView === "this-month" && !next.after && !next.before;
     window.history.pushState({}, "", toWorkspaceHref(next, nextView));
     setSelected(null);
+    setView(nextView);
     setState(next);
+    setContextReady(nextView !== "this-month" || Boolean(next.after || next.before));
+  }
+
+  function navigateToView(nextView: WorkspaceView) {
+    const params = new URLSearchParams(window.location.search);
+    const next = workspaceStateFrom(params, nextView);
+    window.history.pushState({}, "", toWorkspaceHref(next, nextView));
+    shouldDefaultScope.current = nextView === "this-month" && !next.after && !next.before;
+    setSelected(null);
+    setView(nextView);
+    setState(next);
+    setContextReady(nextView !== "this-month" || Boolean(next.after || next.before));
   }
 
   function select(transaction: Transaction) {
@@ -191,7 +230,7 @@ export default function Page() {
   const scope = scopeHeading(state);
   const comparisonView = <ComparisonView accounts={workspaceContext?.accounts ?? []} account={state.account} currency={state.currency} scope={scope} hasWorkspace={hasWorkspace === true} hasPreviousPeriod={Object.keys(currentComparisonScope).length > 0 && !currentComparisonError?.missingPrevious} comparison={comparison?.key === currentComparisonKey ? comparison.value : undefined} loadError={currentComparisonError?.message} onScopeChange={changeScope} />;
   return (
-    <AppShell>
+    <AppShell onNavigate={navigateToView}>
       {view === "data" && hasWorkspace !== false ? <DataView scope={apiScope(state)} onSearch={(query) => changeScope({ query, offset: undefined, selected: undefined })} onDeleted={leaveDemoWorkspace} /> : view === "compare" && hasWorkspace === false ? comparisonView : hasWorkspace === null ? <section className="record-view" aria-busy="true"><p className="eyebrow">Loading local record</p><h1>Opening your activity</h1></section> : !hasRecord ? <FirstRun ready onReady={refreshWorkspaceContext} /> : <>
         {view === "this-month" && <MonthOverview lens={lens} monthly={monthly} state={state} scope={scope} />}
         {view === "all-activity" && <section className="view-intro"><p className="eyebrow">Your private record</p><h1>All activity</h1><p className="scope-note">Scope: {scope}</p><p className="intro">Search a person, account, place, or anything else you remember.</p></section>}
