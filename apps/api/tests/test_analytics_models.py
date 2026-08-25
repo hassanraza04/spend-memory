@@ -237,6 +237,65 @@ def test_dbt_stages_ubl_account_statement_transactions(tmp_path: Path) -> None:
     assert row == ("UBL-TEST-001", "PKR", 12500, "debit", True)
 
 
+def test_dbt_trusts_ubl_activity_with_verified_running_balances(tmp_path: Path) -> None:
+    database_path = _build_fixture_database(tmp_path)
+    repository = ImportRepository(
+        database_path=database_path,
+        data_directory=tmp_path / "documents",
+    )
+    repository.store_preparsed_document(
+        document=b"%PDF-1.7\nsynthetic UBL test statement\n",
+        filename="ubl-statement.pdf",
+        declared_mime_type="application/pdf",
+        parser_id="ubl-account-statement-pdf",
+        parser_version="1.1",
+        transactions=[
+            ParsedRawTransaction(
+                date_text="01-Jan-2026",
+                description_text="SYNTHETIC UBL PAYMENT",
+                amount_text="125.00",
+                normalized_amount_text="-12500",
+                currency_text="PKR",
+                source_page=1,
+                source_row=1,
+                source_text="synthetic UBL payment",
+                extraction_method="embedded_text",
+                raw_account_identity="UBL-TEST-001",
+                raw_account_reference=None,
+                raw_balance_text="9,875.00",
+                extraction_confidence=0.99,
+            ),
+            ParsedRawTransaction(
+                date_text="02-Jan-2026",
+                description_text="SYNTHETIC UBL CREDIT",
+                amount_text="125.00",
+                normalized_amount_text="12500",
+                currency_text="PKR",
+                source_page=1,
+                source_row=2,
+                source_text="synthetic UBL credit",
+                extraction_method="embedded_text",
+                raw_account_identity="UBL-TEST-001",
+                raw_account_reference=None,
+                raw_balance_text="10,000.00",
+                extraction_confidence=0.99,
+            ),
+        ],
+    )
+
+    _dbt_build(database_path, "mart_transactions")
+
+    with duckdb.connect(str(database_path), read_only=True) as connection:
+        count = connection.execute(
+            """
+            select count(*) from analytics.mart_transactions
+            where parser_id = 'ubl-account-statement-pdf'
+            """
+        ).fetchone()[0]
+
+    assert count == 2
+
+
 @pytest.mark.parametrize(
     "amount_text",
     ["9223372036854775808", "-9223372036854775808"],

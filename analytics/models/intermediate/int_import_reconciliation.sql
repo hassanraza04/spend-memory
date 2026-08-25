@@ -29,7 +29,8 @@ with active_runs as (
     import_run_id,
     account_identity,
     currency,
-    bool_or(balance_check_status = 'fail') as has_failed_balance_check
+    bool_or(balance_check_status = 'fail') as has_failed_balance_check,
+    bool_or(balance_check_status = 'pass') as has_verified_balance_check
   from {{ ref('int_running_balance_checks') }}
   group by import_run_id, account_identity, currency
 )
@@ -37,12 +38,15 @@ select
   source.*,
   control.expected_net_amount_minor,
   coalesce(balance.has_failed_balance_check, false) as has_failed_balance_check,
+  coalesce(balance.has_verified_balance_check, false) as has_verified_balance_check,
   case
     when source.account_identity is null or source.currency is null then 'not_available'
-    when control.expected_net_amount_minor is null then 'not_available'
-    when source.net_amount_minor <> control.expected_net_amount_minor then 'unreconciled'
     when coalesce(balance.has_failed_balance_check, false) then 'unreconciled'
-    else 'reconciled'
+    when control.expected_net_amount_minor is not null
+      and source.net_amount_minor <> control.expected_net_amount_minor then 'unreconciled'
+    when control.expected_net_amount_minor is not null then 'reconciled'
+    when coalesce(balance.has_verified_balance_check, false) then 'reconciled'
+    else 'not_available'
   end as reconciliation_status
 from source
 left join {{ ref('import_controls') }} as control
