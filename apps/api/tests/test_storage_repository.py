@@ -1576,6 +1576,25 @@ def test_pdf_page_limit_is_checked_before_parser_or_persistence(
     assert not store.data_directory.exists()
 
 
+def test_default_pdf_limit_accepts_a_22_page_statement(tmp_path: Path) -> None:
+    repository = _repository_module()
+    parser = StubParser()
+    store = repository.ImportRepository(
+        database_path=tmp_path / "spend-memory.duckdb",
+        data_directory=tmp_path / "data",
+    )
+
+    result = store._import_document_for_tests(
+        document=_pdf_with_pages(22),
+        filename="statement.pdf",
+        declared_mime_type="application/pdf",
+        parser=parser,
+    )
+
+    assert result.transaction_count == 1
+    assert parser.parse_calls == 1
+
+
 def test_document_workers_apply_effective_resource_limits() -> None:
     from spend_memory.ingestion.resource_limits import ResourceLimits
 

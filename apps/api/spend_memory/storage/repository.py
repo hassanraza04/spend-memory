@@ -51,7 +51,7 @@ class ImportInspection:
 @dataclass(frozen=True)
 class ImportLimits:
     max_document_bytes: int = 20 * 1024 * 1024
-    max_pdf_pages: int = 20
+    max_pdf_pages: int = 100
     max_pdf_objects: int = 50_000
     max_pdf_page_width_points: float = 14_400
     max_pdf_page_height_points: float = 14_400
