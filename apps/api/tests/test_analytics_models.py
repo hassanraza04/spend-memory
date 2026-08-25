@@ -7,6 +7,7 @@ from pathlib import Path
 import duckdb
 import pytest
 from spend_memory.enrichment.models import Merchant, MerchantMatch
+from spend_memory.ingestion.base import ParsedRawTransaction
 from spend_memory.enrichment.repository import EnrichmentRepository
 from spend_memory.ingestion.parsers.canonical_csv import CanonicalCsvParser
 from spend_memory.ingestion.parsers.synthetic_pdf_a import SyntheticAedTabularPdfParser
@@ -189,6 +190,51 @@ def test_dbt_builds_staging_models_from_active_imports(tmp_path: Path) -> None:
     assert accepted == 864
     assert rejected == 0
     assert currencies == [("AED",), ("PKR",)]
+
+
+def test_dbt_stages_ubl_account_statement_transactions(tmp_path: Path) -> None:
+    database_path = _build_fixture_database(tmp_path)
+    repository = ImportRepository(
+        database_path=database_path,
+        data_directory=tmp_path / "documents",
+    )
+    repository.store_preparsed_document(
+        document=b"%PDF-1.7\nsynthetic UBL test statement\n",
+        filename="ubl-statement.pdf",
+        declared_mime_type="application/pdf",
+        parser_id="ubl-account-statement-pdf",
+        parser_version="1.1",
+        transactions=[
+            ParsedRawTransaction(
+                date_text="01-Jan-2026",
+                description_text="SYNTHETIC UBL PAYMENT",
+                amount_text="125.00",
+                normalized_amount_text="-12500",
+                currency_text="PKR",
+                source_page=1,
+                source_row=1,
+                source_text="synthetic UBL payment",
+                extraction_method="embedded_text",
+                raw_account_identity="UBL-TEST-001",
+                raw_account_reference=None,
+                raw_balance_text="9,875.00",
+                extraction_confidence=0.99,
+            )
+        ],
+    )
+
+    _dbt_build(database_path, "stg_transactions")
+
+    with duckdb.connect(str(database_path), read_only=True) as connection:
+        row = connection.execute(
+            """
+            select account_identity, currency, amount_minor, direction, is_valid
+            from analytics.stg_transactions
+            where parser_id = 'ubl-account-statement-pdf'
+            """
+        ).fetchone()
+
+    assert row == ("UBL-TEST-001", "PKR", 12500, "debit", True)
 
 
 @pytest.mark.parametrize(
