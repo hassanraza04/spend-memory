@@ -89,9 +89,10 @@ export class ApiClient {
     this.baseUrl = baseUrl;
   }
 
-  async importStatement(file: File): Promise<ImportResult> {
+  async importStatement(file: File, password?: string): Promise<ImportResult> {
     const body = new FormData();
     body.set("file", file);
+    if (password) body.set("password", password);
     return this.request<ImportResult>("/imports", { method: "POST", body });
   }
 

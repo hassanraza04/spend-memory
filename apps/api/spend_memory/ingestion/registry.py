@@ -27,6 +27,8 @@ from spend_memory.ingestion.base import (
 class ParserErrorCode(str, Enum):
     UNSUPPORTED = "unsupported"
     ENCRYPTED = "encrypted"
+    PASSWORD_REQUIRED = "password_required"
+    INVALID_PASSWORD = "invalid_password"
     MALFORMED = "malformed"
     AMBIGUOUS = "ambiguous"
     TIME_LIMIT = "time_limit"
@@ -96,10 +98,13 @@ class ParserRegistry:
         self,
         document: bytes,
         filename: str,
+        *,
+        password: str | None = None,
     ) -> list[ParsedRawTransaction]:
         """Run a parser directly for trusted registry unit tests only."""
         try:
-            return self._select_for_isolated_worker(document, filename).parse(document)
+            parser_document = _unlock_pdf_document(document, filename, password)
+            return self._select_for_isolated_worker(parser_document, filename).parse(parser_document)
         except StatementParserError:
             raise
         except MemoryError:
@@ -112,6 +117,7 @@ class ParserRegistry:
         document: bytes,
         filename: str,
         *,
+        password: str | None = None,
         timeout_seconds: float,
         max_parsed_transactions: int = 10_000,
         worker_cpu_limit_seconds: int = 25,
@@ -155,6 +161,7 @@ class ParserRegistry:
                 parsers,
                 document,
                 filename,
+                password,
                 receive_command,
                 session_ready,
                 selection_ready,
@@ -281,6 +288,7 @@ def _parser_worker(
     parsers: tuple[StatementParser, ...],
     document: bytes,
     filename: str,
+    password: str | None,
     command_connection,
     session_ready,
     selection_ready,
@@ -295,8 +303,9 @@ def _parser_worker(
         session_ready.set()
         try:
             resource_limits.apply_resource_limits(worker_resource_limits)
+            parser_document = _unlock_pdf_document(document, filename, password)
             selected = ParserRegistry(parsers)._select_for_isolated_worker(
-                document,
+                parser_document,
                 filename,
             )
             selection_payload = {
@@ -331,7 +340,7 @@ def _parser_worker(
         if command != b"P":
             return
         try:
-            transactions = selected.parse(document)
+            transactions = selected.parse(parser_document)
             if not isinstance(transactions, list) or not all(
                 isinstance(transaction, ParsedRawTransaction)
                 for transaction in transactions
@@ -581,13 +590,35 @@ _MAX_WORKER_RECORD_BYTES = 1024 * 1024
 _MAX_WORKER_RESULT_BYTES = 64 * _MAX_WORKER_RECORD_BYTES
 
 
+def _unlock_pdf_document(
+    document: bytes,
+    filename: str,
+    password: str | None,
+) -> bytes:
+    if not filename.lower().endswith(".pdf") or not document.startswith(b"%PDF-"):
+        return document
+    try:
+        with fitz.open(stream=document, filetype="pdf") as pdf:
+            if pdf.needs_pass:
+                if not password:
+                    raise StatementParserError(ParserErrorCode.PASSWORD_REQUIRED)
+                if not pdf.authenticate(password):
+                    raise StatementParserError(ParserErrorCode.INVALID_PASSWORD)
+                return pdf.tobytes(encryption=fitz.PDF_ENCRYPT_NONE)
+            return document
+    except StatementParserError:
+        raise
+    except (fitz.FileDataError, RuntimeError, ValueError):
+        return document
+
+
 def _raise_if_encrypted_pdf(document: bytes, filename: str) -> None:
     if not filename.lower().endswith(".pdf") or not document.startswith(b"%PDF-"):
         return
     try:
         with fitz.open(stream=document, filetype="pdf") as pdf:
             if pdf.needs_pass:
-                raise StatementParserError(ParserErrorCode.ENCRYPTED)
+                raise StatementParserError(ParserErrorCode.PASSWORD_REQUIRED)
     except StatementParserError:
         raise
     except (fitz.FileDataError, RuntimeError, ValueError):

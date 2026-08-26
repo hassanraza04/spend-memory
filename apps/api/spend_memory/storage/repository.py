@@ -410,6 +410,7 @@ class ImportRepository:
         document: bytes,
         filename: str,
         declared_mime_type: str,
+        password: str | None = None,
     ) -> None:
         """Reject unsafe input before any parser detection or parsing work."""
         if (
@@ -433,7 +434,7 @@ class ImportRepository:
         ):
             raise ImportRepositoryError("mime_type_mismatch")
         if declared_mime_type == "application/pdf":
-            self._validate_pdf(document)
+            self._validate_pdf(document, password)
 
     def mark_document_as_demo(self, document_id: UUID) -> None:
         """Mark a synthetic document after it passes the normal safe ingress."""
@@ -775,7 +776,7 @@ class ImportRepository:
                 ],
             )
 
-    def _validate_pdf(self, document: bytes) -> None:
+    def _validate_pdf(self, document: bytes, password: str | None) -> None:
         timeout_seconds = self.limits.pdf_preflight_timeout_seconds
         if timeout_seconds <= 0:
             raise ImportRepositoryError("pdf_preflight_timeout")
@@ -786,7 +787,7 @@ class ImportRepository:
         receive_result, send_result = process_context.Pipe(duplex=False)
         worker = process_context.Process(
             target=_pdf_preflight_worker,
-            args=(document, self.limits, send_result),
+            args=(document, password, self.limits, send_result),
         )
         try:
             worker.start()
@@ -856,6 +857,7 @@ def _fsync_directory(directory: Path) -> None:
 
 def _pdf_preflight_worker(
     document: bytes,
+    password: str | None,
     limits: ImportLimits,
     result_connection,
 ) -> None:
@@ -864,14 +866,17 @@ def _pdf_preflight_worker(
         apply_resource_limits(limits.pdf_preflight_resource_limits())
         with fitz.open(stream=document, filetype="pdf") as pdf:
             if pdf.needs_pass:
-                error_code = "encrypted"
-            elif not pdf.page_count:
+                if not password:
+                    error_code = "password_required"
+                elif not pdf.authenticate(password):
+                    error_code = "invalid_password"
+            if error_code is None and not pdf.page_count:
                 error_code = "invalid_pdf"
-            elif pdf.page_count > limits.max_pdf_pages:
+            elif error_code is None and pdf.page_count > limits.max_pdf_pages:
                 error_code = "pdf_page_limit"
-            elif pdf.xref_length() > limits.max_pdf_objects:
+            elif error_code is None and pdf.xref_length() > limits.max_pdf_objects:
                 error_code = "pdf_object_limit"
-            else:
+            elif error_code is None:
                 for page in pdf:
                     if (
                         page.rect.width > limits.max_pdf_page_width_points

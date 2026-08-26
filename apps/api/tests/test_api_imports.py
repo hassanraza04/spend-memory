@@ -84,6 +84,23 @@ def test_imports_only_forward_upload_bytes_filename_and_mime_type(tmp_path: Path
     ]
 
 
+def test_import_forwards_a_password_only_when_the_user_supplies_one(tmp_path: Path) -> None:
+    service = _Imports()
+    response = _client(tmp_path, service).post(
+        "/api/v1/imports",
+        data={"password": "temporary-secret"},
+        files={"file": ("statement.pdf", b"%PDF-locked", "application/pdf")},
+    )
+
+    assert response.status_code == 201
+    assert service.calls == [{
+        "document": b"%PDF-locked",
+        "filename": "statement.pdf",
+        "declared_mime_type": "application/pdf",
+        "password": "temporary-secret",
+    }]
+
+
 def test_import_retry_exposes_existing_result_without_details(tmp_path: Path) -> None:
     service = _Imports()
     client = _client(tmp_path, service)

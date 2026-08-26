@@ -129,7 +129,7 @@ def test_registry_preserves_declared_encrypted_document_errors() -> None:
     assert caught.value.code is ParserErrorCode.ENCRYPTED
 
 
-def test_registry_classifies_a_real_encrypted_pdf_as_encrypted() -> None:
+def test_registry_requires_a_password_for_a_real_encrypted_pdf() -> None:
     with fitz.open() as pdf:
         pdf.new_page().insert_text((50, 50), "encrypted statement")
         encrypted = pdf.tobytes(
@@ -142,7 +142,7 @@ def test_registry_classifies_a_real_encrypted_pdf_as_encrypted() -> None:
     with pytest.raises(StatementParserError) as caught:
         registry._select_for_isolated_worker(encrypted, "statement.pdf")
 
-    assert caught.value.code is ParserErrorCode.ENCRYPTED
+    assert caught.value.code is ParserErrorCode.PASSWORD_REQUIRED
 
 
 class _BrokenParser(_Parser):

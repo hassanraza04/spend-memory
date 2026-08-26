@@ -27,6 +27,19 @@ describe("ApiClient", () => {
     );
   });
 
+  it("sends a supplied statement password in the local form body only", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      document_id: "11111111-1111-1111-1111-111111111111", run_id: "22222222-2222-2222-2222-222222222222", transaction_count: 2, was_already_imported: false,
+    }), { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await new ApiClient().importStatement(new File(["locked"], "statement.pdf", { type: "application/pdf" }), "temporary-secret");
+
+    const body = fetchMock.mock.calls[0][1].body as FormData;
+    expect(body.get("password")).toBe("temporary-secret");
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/imports");
+  });
+
   it("uses the exact local-data confirmation when clearing demo records", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: "deleted" }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);

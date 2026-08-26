@@ -5,7 +5,7 @@ import { useRef, useState } from "react";
 import { ApiClient, ApiClientError } from "../lib/api";
 import { ParserDebug, parserDebugFor } from "./parser-debug";
 
-type ImportState = "empty" | "loading" | "unsupported" | "partial" | "failed" | "ready" | "demo-loading" | "demo-ready" | "demo-blocked" | "demo-failed" | "clearing-demo" | "clear-failed";
+type ImportState = "empty" | "loading" | "unsupported" | "password-required" | "invalid-password" | "partial" | "failed" | "ready" | "demo-loading" | "demo-ready" | "demo-blocked" | "demo-failed" | "clearing-demo" | "clear-failed";
 
 const api = new ApiClient();
 const demoWorkspaceKey = "spend-memory-demo-workspace";
@@ -37,20 +37,31 @@ export function FirstRun({ onReady, onDemoReady, ready = true }: Readonly<{ onRe
     typeof window !== "undefined" && demoWorkspaceIsMarked() ? "demo-ready" : "empty"
   ));
   const [selectedFile, setSelectedFile] = useState<File>();
+  const [password, setPassword] = useState("");
   const [debugRows, setDebugRows] = useState<{ description: string; sourceRow: number }[]>([]);
   const demoIsActive = ["demo-ready", "clearing-demo", "clear-failed"].includes(importState);
 
-  async function importFile(file: File) {
+  async function importFile(file: File, secret?: string) {
     if (!supported(file)) {
       setImportState("unsupported");
       return;
     }
     setImportState("loading");
     try {
-      const result = await api.importStatement(file);
+      const result = await api.importStatement(file, secret);
+      setPassword("");
       setImportState(result.transaction_count === 0 ? "partial" : "ready");
       if (result.transaction_count > 0) onReady?.();
-    } catch {
+    } catch (error) {
+      setPassword("");
+      if (error instanceof ApiClientError && error.code === "password_required") {
+        setImportState("password-required");
+        return;
+      }
+      if (error instanceof ApiClientError && error.code === "invalid_password") {
+        setImportState("invalid-password");
+        return;
+      }
       setImportState("failed");
     }
   }
@@ -61,6 +72,7 @@ export function FirstRun({ onReady, onDemoReady, ready = true }: Readonly<{ onRe
       return;
     }
     setSelectedFile(file);
+    setPassword("");
     setDebugRows(await parserDebugFor(file));
   }
 
@@ -123,9 +135,9 @@ export function FirstRun({ onReady, onDemoReady, ready = true }: Readonly<{ onRe
               />
               {selectedFile && <>
                 <ParserDebug rows={debugRows} />
-                <button className="button primary" type="button" onClick={() => void importFile(selectedFile)}>
+                {importState === "password-required" || importState === "invalid-password" ? <div className="password-import"><label>Statement password<input aria-label="Statement password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} /></label><button className="button primary" type="button" onClick={() => void importFile(selectedFile, password)} disabled={!password}>Unlock and import</button></div> : <button className="button primary" type="button" onClick={() => void importFile(selectedFile)}>
                   Import selected statement
-                </button>
+                </button>}
               </>}
             </>
           )}
@@ -143,6 +155,8 @@ export function FirstRun({ onReady, onDemoReady, ready = true }: Readonly<{ onRe
       <p className="import-status" aria-live="polite">
         {importState === "loading" && "Checking file, reading statement, and reconciling import."}
         {importState === "unsupported" && "Choose a CSV or PDF statement."}
+        {importState === "password-required" && "This PDF is password-protected. Enter its password to continue."}
+        {importState === "invalid-password" && "That PDF password is incorrect. Try again."}
         {importState === "partial" && "The statement was read, but no transactions could be reconciled."}
         {importState === "failed" && "We could not import that statement. Try another supported file."}
         {importState === "ready" && "Your record is ready to review."}

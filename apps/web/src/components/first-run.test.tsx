@@ -103,6 +103,34 @@ describe("FirstRun", () => {
     expect(await screen.findByText("We could not import that statement. Try another supported file.")).toBeTruthy();
   });
 
+  it("asks for a locked PDF password and clears it after the local import", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: "password_required", message: "This PDF is password-protected. Enter its password to continue." } }), { status: 422 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: "invalid_password", message: "That PDF password is incorrect." } }), { status: 422 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ document_id: "11111111-1111-1111-1111-111111111111", run_id: "22222222-2222-2222-2222-222222222222", transaction_count: 1, was_already_imported: false }), { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<FirstRun />);
+
+    fireEvent.change(screen.getByLabelText("Choose a CSV or PDF"), {
+      target: { files: [new File(["locked"], "statement.pdf", { type: "application/pdf" })] },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Import selected statement" }));
+
+    const password = await screen.findByLabelText("Statement password");
+    expect(screen.getByText("This PDF is password-protected. Enter its password to continue.")).toBeTruthy();
+    fireEvent.change(password, { target: { value: "temporary-secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "Unlock and import" }));
+
+    expect(await screen.findByText("That PDF password is incorrect. Try again.")).toBeTruthy();
+    expect((screen.getByLabelText("Statement password") as HTMLInputElement).value).toBe("");
+    fireEvent.change(screen.getByLabelText("Statement password"), { target: { value: "correct-secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "Unlock and import" }));
+
+    expect(await screen.findByText("Your record is ready to review.")).toBeTruthy();
+    expect(screen.queryByLabelText("Statement password")).toBeNull();
+    expect((fetchMock.mock.calls[1][1].body as FormData).get("password")).toBe("temporary-secret");
+  });
+
   it("requires demo data to be cleared before a personal import", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ status: "reset" }), { status: 200 }))

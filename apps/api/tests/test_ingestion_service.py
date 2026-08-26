@@ -763,7 +763,7 @@ def test_isolated_parser_boundary_preserves_csv_pdf_and_ocr_results(
     assert all(isinstance(transaction, ParsedRawTransaction) for transaction in transactions)
 
 
-def test_ingress_classifies_a_real_encrypted_pdf_before_parser_selection(
+def test_ingress_requires_a_password_for_a_real_encrypted_pdf_before_parser_selection(
     tmp_path: Path,
 ) -> None:
     parser = _Parser()
@@ -776,8 +776,42 @@ def test_ingress_classifies_a_real_encrypted_pdf_before_parser_selection(
             declared_mime_type="application/pdf",
         )
 
-    assert caught.value.code == "encrypted"
+    assert caught.value.code == "password_required"
     assert parser.detection_calls == 0
+
+
+def test_ingress_rejects_a_wrong_password_for_a_real_encrypted_pdf(
+    tmp_path: Path,
+) -> None:
+    parser = _Parser()
+    service = _service(tmp_path, parser, max_bytes=20 * 1024 * 1024)
+
+    with pytest.raises(ImportRepositoryError) as caught:
+        service.import_document(
+            document=_encrypted_pdf(),
+            filename="statement.pdf",
+            declared_mime_type="application/pdf",
+            password="wrong-password",
+        )
+
+    assert caught.value.code == "invalid_password"
+    assert parser.detection_calls == 0
+
+
+def test_ingress_parses_a_real_encrypted_pdf_with_the_supplied_password(
+    tmp_path: Path,
+) -> None:
+    parser = _Parser()
+    service = _service(tmp_path, parser, max_bytes=20 * 1024 * 1024)
+
+    result = service.import_document(
+        document=_encrypted_pdf(),
+        filename="statement.pdf",
+        declared_mime_type="application/pdf",
+        password="user-secret",
+    )
+
+    assert result.transaction_count == 1
 
 
 def test_ingress_enforces_pdf_geometry_before_parser_selection(
