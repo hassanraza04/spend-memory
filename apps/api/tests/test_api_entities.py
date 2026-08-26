@@ -92,7 +92,14 @@ class _Entities:
         return Merchant(merchant_id, "MetroMart") if merchant_id == UUID(int=1) else None
 
     def get_category(self, category_id: UUID) -> Category | None:
-        return Category(category_id, "Groceries") if category_id == UUID(int=2) else None
+        if category_id == UUID(int=2):
+            return Category(category_id, "Groceries")
+        return getattr(self, "created_category", None) if category_id == UUID(int=22) else None
+
+    def create_category(self, label: str) -> Category:
+        category = Category(UUID(int=22), label)
+        self.created_category = category
+        return category
 
     def confirm_alias(self, descriptor: str, merchant_id: UUID) -> None:
         self.aliases.append((descriptor, merchant_id))
@@ -465,3 +472,18 @@ def test_transaction_category_removal_only_clears_the_selected_override(tmp_path
 
     assert response.status_code == 200
     assert repository.cleared == [UUID(int=10)]
+
+
+def test_categories_can_be_created_for_explicit_transaction_assignment(tmp_path: Path) -> None:
+    repository = _Entities()
+    client = _client(tmp_path, repository)
+
+    created = client.post("/api/v1/categories", json={"label": "Eating out"})
+    assigned = client.patch(
+        "/api/v1/transactions/00000000-0000-0000-0000-00000000000a",
+        json={"category_id": "00000000-0000-0000-0000-000000000016"},
+    )
+
+    assert created.status_code == assigned.status_code == 200
+    assert created.json() == {"category_id": "00000000-0000-0000-0000-000000000016", "label": "Eating out"}
+    assert repository.overrides == [(UUID(int=10), UUID(int=22))]

@@ -27,7 +27,7 @@ select
   transactions.direction,
   transactions.net_amount_minor,
   annotation.merchant_id,
-  coalesce(override.category_id, assignment.category_id) as category_id,
+  override.category_id as category_id,
   cast(null as varchar) as recurring_group_id, -- Review candidates are not confirmed facts.
   coalesce(annotation.enrichment_version, 'unavailable') as enrichment_version
 from {{ ref('stg_transactions') }} as transactions
@@ -40,7 +40,5 @@ left join {{ source('spend_memory', 'transaction_merchant_annotations') }} as an
   and annotation.resolution_status = 'confirmed'
 left join {{ source('spend_memory', 'transaction_category_overrides') }} as override
   on transactions.raw_transaction_id = override.raw_transaction_id
-left join {{ source('spend_memory', 'merchant_category_assignments') }} as assignment
-  on annotation.merchant_id = assignment.merchant_id
 where transactions.is_valid
   and reconciliation.reconciliation_status = 'reconciled'

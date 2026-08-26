@@ -62,6 +62,14 @@ describe("TransactionLedger", () => {
     expect(onToggleGrouping).toHaveBeenCalledWith(rows[0].transaction_id);
   });
 
+  it("selects every currently loaded matching entry from the table header", () => {
+    const onToggleAll = vi.fn();
+    render(<TransactionLedger page={{ items: rows, total: 1, limit: 50, offset: 0 }} lens={emptyLens} state={{}} onScopeChange={vi.fn()} onSelect={vi.fn()} selectedForGrouping={[]} onToggleGrouping={vi.fn()} onToggleAll={onToggleAll} />);
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all 1 loaded matching entries" }));
+    expect(onToggleAll).toHaveBeenCalledWith([rows[0].transaction_id]);
+  });
+
   it("does not open source evidence when Space toggles a grouping checkbox", () => {
     const onSelect = vi.fn();
     render(<TransactionLedger page={{ items: rows, total: 1, limit: 50, offset: 0 }} lens={emptyLens} state={{}} onScopeChange={vi.fn()} onSelect={onSelect} selectedForGrouping={[]} onToggleGrouping={vi.fn()} />);
@@ -120,13 +128,12 @@ describe("TransactionLedger", () => {
     expect(screen.getByRole("checkbox", { name: "Group Cafe North" })).toBeTruthy();
   });
 
-  it("never uses a raw descriptor as an unresolved ledger label", () => {
+  it("uses the original statement text when there is no confirmed display label", () => {
     const unresolved = { ...rows[0], description: "PRIVATE STATEMENT REFERENCE 8841", merchant: null, counterparty: null, state: "unresolved" };
     render(<TransactionLedger page={{ items: [unresolved], total: 1, limit: 50, offset: 0 }} lens={emptyLens} state={{}} onScopeChange={vi.fn()} onSelect={vi.fn()} selectedForGrouping={[]} onToggleGrouping={vi.fn()} />);
 
-    const row = screen.getByRole("row", { name: /Unresolved statement entry/ });
-    expect(row.textContent).not.toContain("PRIVATE STATEMENT REFERENCE 8841");
-    expect(screen.queryByText("PRIVATE STATEMENT REFERENCE 8841")).toBeNull();
-    expect(screen.getByRole("checkbox", { name: "Group Unresolved statement entry" })).toBeTruthy();
+    const row = screen.getByRole("row", { name: /PRIVATE STATEMENT REFERENCE 8841/ });
+    expect(row.textContent).toContain("PRIVATE STATEMENT REFERENCE 8841");
+    expect(screen.getByRole("checkbox", { name: "Group PRIVATE STATEMENT REFERENCE 8841" })).toBeTruthy();
   });
 });

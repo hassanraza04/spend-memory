@@ -4,6 +4,8 @@ from uuid import UUID
 from fastapi import APIRouter, Depends
 
 from spend_memory.api.contracts import (
+    CategoryCreateRequest,
+    CategoryCreateResponse,
     CategoryQuery,
     CategoryResponse,
     CurrencyFlowResponse,
@@ -221,6 +223,23 @@ def list_categories(
         ], request), request)
     except RuntimeError:
         raise ApiError("trusted_records_unavailable", "Trusted records are not ready.", 503) from None
+
+
+@router.post("/categories", response_model=CategoryCreateResponse)
+def create_category(
+    request: CategoryCreateRequest,
+    repository: Annotated[EnrichmentRepository, Depends(get_enrichment_repository)],
+) -> CategoryCreateResponse:
+    try:
+        category = repository.create_category(request.label)
+    except Exception as error:
+        if "Constraint" in type(error).__name__:
+            raise ApiError("category_already_exists", "That category already exists.", 409) from None
+        raise
+    return CategoryCreateResponse(
+        category_id=category.category_id,
+        label=category.category_label,
+    )
 
 
 @router.get("/recurring", response_model=Page[RecurringCandidateResponse])

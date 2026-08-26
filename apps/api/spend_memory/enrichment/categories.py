@@ -22,10 +22,4 @@ class CategoryResolver:
             return CategoryDecision(
                 override.category_id, override.category_label, "transaction_override"
             )
-        if merchant_match.status == "confirmed" and merchant_match.merchant_id is not None:
-            category = self.repository.find_merchant_category(merchant_match.merchant_id)
-            if category is not None:
-                return CategoryDecision(
-                    category.category_id, category.category_label, "merchant_assignment"
-                )
-        return CategoryDecision(None, "Uncategorized", "none")
+        return CategoryDecision(None, None, "none")

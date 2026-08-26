@@ -116,4 +116,18 @@ describe("ApiClient", () => {
       undefined,
     );
   });
+
+  it("creates and applies a category only to explicit transaction ids", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ category_id: "11111111-1111-1111-1111-111111111111", label: "Food" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ status: "saved" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new ApiClient();
+    await client.createCategory("Food");
+    await client.setTransactionCategory("22222222-2222-2222-2222-222222222222", "11111111-1111-1111-1111-111111111111");
+
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/v1/categories", expect.objectContaining({ method: "POST", body: JSON.stringify({ label: "Food" }) }));
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/v1/transactions/22222222-2222-2222-2222-222222222222", expect.objectContaining({ method: "PATCH", body: JSON.stringify({ category_id: "11111111-1111-1111-1111-111111111111" }) }));
+  });
 });

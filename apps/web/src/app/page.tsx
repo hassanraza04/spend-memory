@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { AppShell } from "../components/app-shell";
+import { CategoryEditor } from "../components/category-editor";
 import { CounterpartyEditor } from "../components/counterparty-editor";
 import { FirstRun } from "../components/first-run";
 import { MerchantView } from "../components/merchant-view";
@@ -10,8 +11,9 @@ import { MonthOverview } from "../components/month-overview";
 import { ComparisonView } from "../components/comparison-view";
 import { DataView } from "../components/data-view";
 import { SourcePanel } from "../components/source-panel";
+import { SelectionActionBar } from "../components/selection-action-bar";
 import { TransactionLedger } from "../components/transaction-ledger";
-import { ApiClient, ApiClientError, localErrorMessage, type Balances, type MonthlyInsights, type Page as ApiPage, type PeoplePlace, type PeriodExplanation, type Transaction, type WorkspaceContext, type WorkspaceLens } from "../lib/api";
+import { ApiClient, ApiClientError, localErrorMessage, type Balances, type Category, type MonthlyInsights, type Page as ApiPage, type PeoplePlace, type PeriodExplanation, type Transaction, type WorkspaceContext, type WorkspaceLens } from "../lib/api";
 import { mergeWorkspaceState, toWorkspaceHref, workspaceStateFrom, workspaceViewFrom, type WorkspaceState, type WorkspaceView } from "../lib/url-state";
 
 const api = new ApiClient();
@@ -66,7 +68,9 @@ export default function Page() {
   const [balances, setBalances] = useState<Balances>({ points: [] });
   const [hasWorkspace, setHasWorkspace] = useState<boolean | null>(null);
   const [selected, setSelected] = useState<Transaction | null>(null);
-  const [groupIds, setGroupIds] = useState<string[]>([]);
+  const [activitySelection, setActivitySelection] = useState<string[]>([]);
+  const [groupingSelection, setGroupingSelection] = useState(false);
+  const [categories, setCategories] = useState<Category[]>([]);
   const [peoplePlaces, setPeoplePlaces] = useState<PeoplePlace[]>([]);
   const [peoplePlacesError, setPeoplePlacesError] = useState<string>();
   const [comparisonError, setComparisonError] = useState<{ key: string; message: string; missingPrevious: boolean }>();
@@ -155,6 +159,15 @@ export default function Page() {
   }, [activityRevision, hasWorkspace, state.account, state.after, state.before, state.currency, view]);
 
   useEffect(() => {
+    if (!hasWorkspace || view !== "all-activity") return;
+    let current = true;
+    void api.listCategories({ limit: "100" }).then((result) => {
+      if (current) setCategories(result.items.filter((item) => typeof item.category_id === "string"));
+    }).catch(() => { if (current) setCategories([]); });
+    return () => { current = false; };
+  }, [activityRevision, hasWorkspace, view]);
+
+  useEffect(() => {
     if (!hasWorkspace) return;
     let current = true;
     if (view === "people-places") void api.listPeoplePlaces(peoplePlacesScope(state)).then((nextPeoplePlaces) => { if (current) { setPeoplePlaces(nextPeoplePlaces.items); setPeoplePlacesError(undefined); } }).catch((error) => { if (current) setPeoplePlacesError(localErrorMessage(error, "People and places could not be loaded from the local record.")); });
@@ -170,6 +183,10 @@ export default function Page() {
     const next = mergeWorkspaceState(nextView === view ? state : {}, patch);
     shouldDefaultScope.current = nextView === "this-month" && !next.after && !next.before;
     window.history.pushState({}, "", toWorkspaceHref(next, nextView));
+    if (nextView === "all-activity" && Object.keys(patch).some((key) => key !== "selected")) {
+      setActivitySelection([]);
+      setGroupingSelection(false);
+    }
     setSelected(null);
     setView(nextView);
     setState(next);
@@ -182,6 +199,8 @@ export default function Page() {
     window.history.pushState({}, "", toWorkspaceHref(next, nextView));
     shouldDefaultScope.current = nextView === "this-month" && !next.after && !next.before;
     setSelected(null);
+    setActivitySelection([]);
+    setGroupingSelection(false);
     setView(nextView);
     setState(next);
     setContextReady(nextView !== "this-month" || Boolean(next.after || next.before));
@@ -193,7 +212,21 @@ export default function Page() {
   }
 
   function toggleGrouping(transactionId: string) {
-    setGroupIds((ids) => ids.includes(transactionId) ? ids.filter((id) => id !== transactionId) : [...ids, transactionId]);
+    setActivitySelection((ids) => ids.includes(transactionId) ? ids.filter((id) => id !== transactionId) : [...ids, transactionId]);
+  }
+
+  async function assignCategory(categoryId: string) {
+    if (!activitySelection.length) return;
+    await Promise.all(activitySelection.map((transactionId) => api.setTransactionCategory(transactionId, categoryId)));
+    setActivitySelection([]);
+    setActivityRevision((value) => value + 1);
+  }
+
+  async function excludeSelected() {
+    if (!activitySelection.length) return;
+    await Promise.all(activitySelection.map((transactionId) => api.setTransactionInsightState(transactionId, "excluded")));
+    setActivitySelection([]);
+    setActivityRevision((value) => value + 1);
   }
 
   function refreshWorkspaceContext() {
@@ -231,9 +264,11 @@ export default function Page() {
         {view === "all-activity" && <section className="view-intro"><p className="eyebrow">Your private record</p><h1>All activity</h1><p className="scope-note">Scope: {scope}</p><p className="intro">Search a person, account, place, or anything else you remember.</p></section>}
         {view === "people-places" && <MerchantView scope={scope} flows={lens.lens} peoplePlaces={peoplePlaces} query={state.query} onSearch={(query) => changeScope({ query, offset: undefined, selected: undefined })} onShowActivity={(patch) => changeScope(patch, "all-activity")} loadError={peoplePlacesError} />}
         {view === "compare" && comparisonView}
-        {(view === "this-month" || view === "all-activity") && <TransactionLedger page={transactions} lens={lens} state={state} onScopeChange={changeScope} onSelect={select} selectedForGrouping={groupIds} onToggleGrouping={toggleGrouping} />}
+        {(view === "this-month" || view === "all-activity") && <TransactionLedger page={transactions} lens={lens} state={state} onScopeChange={changeScope} onSelect={select} selectedForGrouping={view === "all-activity" ? activitySelection : []} onToggleGrouping={view === "all-activity" ? toggleGrouping : undefined} onToggleAll={view === "all-activity" ? (ids) => setActivitySelection((selectedIds) => ids.every((id) => selectedIds.includes(id)) ? selectedIds.filter((id) => !ids.includes(id)) : [...new Set([...selectedIds, ...ids])]) : undefined} />}
+        {view === "all-activity" && <SelectionActionBar selectedCount={activitySelection.length} categories={categories} onAssignCategory={(categoryId) => void assignCategory(categoryId)} onGroup={() => setGroupingSelection(true)} onExclude={() => void excludeSelected()} onClear={() => { setActivitySelection([]); setGroupingSelection(false); }} />}
+        {view === "all-activity" && activitySelection.length > 0 && <CategoryEditor transactionIds={activitySelection} onSaved={() => { setActivitySelection([]); setActivityRevision((value) => value + 1); }} />}
         {(view === "this-month" || view === "all-activity") && activeSelected && <SourcePanel key={activeSelected.transaction_id} transaction={activeSelected} onCorrectMerchant={correctMerchant} onClose={() => { setSelected(null); changeScope({ selected: undefined }); }} />}
-        {groupIds.length > 0 && <CounterpartyEditor transactionIds={groupIds} descriptor={groupIds.length === 1 ? activeSelected?.description ?? "" : ""} onSaved={() => setActivityRevision((value) => value + 1)} />}
+        {view === "all-activity" && groupingSelection && activitySelection.length > 0 && <CounterpartyEditor transactionIds={activitySelection} descriptor={activitySelection.length === 1 ? transactions.items.find((transaction) => transaction.transaction_id === activitySelection[0])?.description ?? "" : ""} onSaved={() => { setActivitySelection([]); setGroupingSelection(false); setActivityRevision((value) => value + 1); }} />}
       </>}
     </AppShell>
   );

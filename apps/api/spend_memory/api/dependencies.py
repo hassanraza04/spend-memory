@@ -141,13 +141,11 @@ def _safe_local_path(path: Path, root: Path) -> Path:
 
 
 def _seed_demo_enrichment(repository: EnrichmentRepository) -> None:
-    for merchant_name, descriptors, category_label in _DEMO_MERCHANTS:
+    for merchant_name, descriptors, _category_label in _DEMO_MERCHANTS:
         merchant = repository.create_merchant(merchant_name)
         for descriptor in descriptors:
             repository.confirm_alias(descriptor, merchant.merchant_id)
         repository.record_confirmed_merchant_currency(merchant.merchant_id, "AED")
-        category = repository.create_category(category_label)
-        repository.assign_merchant_category(merchant.merchant_id, category.category_id)
 
 
 def _verify_demo_quality(repository: EnrichmentRepository) -> None:

@@ -79,7 +79,7 @@ describe("home page", () => {
   });
 
   it("changes tabs without returning to the opening screen", async () => {
-    window.history.replaceState({}, "", "/?after=2026-04-01&before=2026-05-01");
+    window.history.replaceState({}, "", "/?view=all-activity&after=2026-04-01&before=2026-05-01");
     const transaction = {
       transaction_id: "00000000-0000-0000-0000-000000000099", transaction_date: "2026-04-10", account: "Daily", description: "Tab switch activity", currency: "AED", amount_minor: 1200, direction: "debit", merchant: "MetroMart", category: "Groceries", counterparty: null, state: "confirmed", source: { document: "april.csv", ordinal: 1, page: null, row: 2, text: "Tab switch activity", extraction_confidence: 0.98 },
     };
@@ -120,7 +120,7 @@ describe("home page", () => {
   });
 
   it("refreshes activity after grouping without refreshing workspace context", async () => {
-    window.history.replaceState({}, "", "/?after=2026-04-01&before=2026-05-01");
+    window.history.replaceState({}, "", "/?view=all-activity&after=2026-04-01&before=2026-05-01");
     const transaction = {
       transaction_id: "00000000-0000-0000-0000-000000000003", transaction_date: "2026-04-10", account: "Daily", description: "Group me", currency: "AED", amount_minor: 1200, direction: "debit", merchant: "MetroMart", category: "Groceries", counterparty: null, state: "confirmed", source: { document: "april.csv", ordinal: 1, page: null, row: 2, text: "Group me", extraction_confidence: 0.98 },
     };
@@ -141,6 +141,7 @@ describe("home page", () => {
 
     await screen.findByText("MetroMart");
     fireEvent.click(screen.getByLabelText("Group MetroMart"));
+    fireEvent.click(screen.getByRole("button", { name: "Group selected" }));
     fireEvent.change(screen.getByLabelText("Counterparty name"), { target: { value: "Rina" } });
     fireEvent.click(screen.getByRole("button", { name: "Create and group" }));
 

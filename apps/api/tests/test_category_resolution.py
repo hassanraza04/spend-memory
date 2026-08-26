@@ -105,7 +105,7 @@ def test_transaction_override_wins_over_confirmed_merchant_category(
     assert result == CategoryDecision(gifts.category_id, "Gifts", "transaction_override")
 
 
-def test_confirmed_merchant_category_applies_without_an_override(
+def test_confirmed_merchant_category_never_applies_without_an_explicit_transaction_choice(
     repository: EnrichmentRepository,
 ) -> None:
     merchant = repository.create_merchant("MetroMart")
@@ -114,7 +114,7 @@ def test_confirmed_merchant_category_applies_without_an_override(
 
     result = CategoryResolver(repository).resolve(_transaction(), _confirmed_match(merchant))
 
-    assert result == CategoryDecision(groceries.category_id, "Groceries", "merchant_assignment")
+    assert result == CategoryDecision(None, None, "none")
 
 
 def test_suggested_merchant_does_not_assign_a_category(
@@ -126,7 +126,7 @@ def test_suggested_merchant_does_not_assign_a_category(
 
     result = CategoryResolver(repository).resolve(_transaction(), _suggested_match(merchant))
 
-    assert result == CategoryDecision(None, "Uncategorized", "none")
+    assert result == CategoryDecision(None, None, "none")
 
 
 def test_confirmed_merchant_without_an_assignment_stays_uncategorized(
@@ -136,4 +136,4 @@ def test_confirmed_merchant_without_an_assignment_stays_uncategorized(
 
     result = CategoryResolver(repository).resolve(_transaction(), _confirmed_match(merchant))
 
-    assert result == CategoryDecision(None, "Uncategorized", "none")
+    assert result == CategoryDecision(None, None, "none")

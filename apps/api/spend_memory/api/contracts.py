@@ -347,6 +347,25 @@ class CategoryResponse(BaseModel):
     lens: tuple[CurrencyFlowResponse, ...]
 
 
+class CategoryCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(min_length=1, max_length=100)
+
+    @field_validator("label")
+    @classmethod
+    def strip_label(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("label_required")
+        return value
+
+
+class CategoryCreateResponse(BaseModel):
+    category_id: UUID
+    label: str
+
+
 class PeoplePlaceResponse(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
