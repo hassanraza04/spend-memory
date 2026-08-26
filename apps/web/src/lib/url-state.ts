@@ -1,4 +1,4 @@
-export type WorkspaceView = "this-month" | "all-activity" | "people-places" | "patterns" | "compare" | "data";
+export type WorkspaceView = "this-month" | "all-activity" | "people-places" | "compare" | "data";
 
 export type WorkspaceState = {
   after?: string;
@@ -66,7 +66,7 @@ const fieldForKey = {
   unresolved_group: "unresolvedGroup",
 } as const;
 
-const views: readonly WorkspaceView[] = ["this-month", "all-activity", "people-places", "patterns", "compare", "data"];
+const views: readonly WorkspaceView[] = ["this-month", "all-activity", "people-places", "compare", "data"];
 
 export function workspaceStateFrom(
   params: URLSearchParams,
@@ -74,8 +74,9 @@ export function workspaceStateFrom(
 ): WorkspaceState {
   const prefix = `${view}_`;
   const hasScopedState = stateKeys.some((key) => params.has(`${prefix}${key}`));
+  const acceptsLegacyState = !hasScopedState && workspaceViewFrom(params) === view;
   return stateKeys.reduce<WorkspaceState>((state, key) => {
-    const value = params.get(hasScopedState ? `${prefix}${key}` : key);
+    const value = params.get(hasScopedState ? `${prefix}${key}` : acceptsLegacyState ? key : "");
     if (value) state[fieldForKey[key]] = value;
     return state;
   }, {});

@@ -44,7 +44,6 @@ describe("AppShell", () => {
       "This month",
       "All activity",
       "People & places",
-      "Patterns",
       "Compare",
       "Data",
     ]);
@@ -71,9 +70,9 @@ describe("AppShell", () => {
     render(<AppShell>Record</AppShell>);
     window.history.replaceState({}, "", "/?after=2024-01-01&before=2024-04-01");
 
-    const patterns = screen.getByRole("link", { name: "Patterns" });
-    fireEvent.click(patterns);
+    const compare = screen.getByRole("link", { name: "Compare" });
+    fireEvent.click(compare);
 
-    expect(patterns.getAttribute("href")).toBe("?view=patterns");
+    expect(compare.getAttribute("href")).toBe("?view=compare");
   });
 });

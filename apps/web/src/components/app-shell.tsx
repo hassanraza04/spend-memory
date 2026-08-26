@@ -10,7 +10,6 @@ const sections: readonly [WorkspaceView, string][] = [
   ["this-month", "This month"],
   ["all-activity", "All activity"],
   ["people-places", "People & places"],
-  ["patterns", "Patterns"],
   ["compare", "Compare"],
   ["data", "Data"],
 ];

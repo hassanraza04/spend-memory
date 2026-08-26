@@ -7,13 +7,11 @@ import { CounterpartyEditor } from "../components/counterparty-editor";
 import { FirstRun } from "../components/first-run";
 import { MerchantView } from "../components/merchant-view";
 import { MonthOverview } from "../components/month-overview";
-import { RecurringView } from "../components/recurring-view";
-import { ReviewView } from "../components/review-view";
 import { ComparisonView } from "../components/comparison-view";
 import { DataView } from "../components/data-view";
 import { SourcePanel } from "../components/source-panel";
 import { TransactionLedger } from "../components/transaction-ledger";
-import { ApiClient, ApiClientError, localErrorMessage, type MonthlyInsights, type Page as ApiPage, type PeoplePlace, type PeriodExplanation, type RecurringCandidate, type ReviewCandidate, type Transaction, type WorkspaceContext, type WorkspaceLens } from "../lib/api";
+import { ApiClient, ApiClientError, localErrorMessage, type MonthlyInsights, type Page as ApiPage, type PeoplePlace, type PeriodExplanation, type Transaction, type WorkspaceContext, type WorkspaceLens } from "../lib/api";
 import { mergeWorkspaceState, toWorkspaceHref, workspaceStateFrom, workspaceViewFrom, type WorkspaceState, type WorkspaceView } from "../lib/url-state";
 
 const api = new ApiClient();
@@ -69,11 +67,7 @@ export default function Page() {
   const [selected, setSelected] = useState<Transaction | null>(null);
   const [groupIds, setGroupIds] = useState<string[]>([]);
   const [peoplePlaces, setPeoplePlaces] = useState<PeoplePlace[]>([]);
-  const [recurring, setRecurring] = useState<RecurringCandidate[]>([]);
-  const [review, setReview] = useState<ReviewCandidate[]>([]);
   const [peoplePlacesError, setPeoplePlacesError] = useState<string>();
-  const [recurringError, setRecurringError] = useState<string>();
-  const [reviewError, setReviewError] = useState<string>();
   const [comparisonError, setComparisonError] = useState<{ key: string; message: string; missingPrevious: boolean }>();
   const [comparison, setComparison] = useState<{ key: string; value: PeriodExplanation }>();
   const [activityRevision, setActivityRevision] = useState(0);
@@ -154,10 +148,6 @@ export default function Page() {
     if (!hasWorkspace) return;
     let current = true;
     if (view === "people-places") void api.listPeoplePlaces(peoplePlacesScope(state)).then((nextPeoplePlaces) => { if (current) { setPeoplePlaces(nextPeoplePlaces.items); setPeoplePlacesError(undefined); } }).catch((error) => { if (current) setPeoplePlacesError(localErrorMessage(error, "People and places could not be loaded from the local record.")); });
-    if (view === "patterns") {
-      void api.listRecurring(peoplePlacesScope(state)).then((nextRecurring) => { if (current) { setRecurring(nextRecurring.items); setRecurringError(undefined); } }).catch((error) => { if (current) setRecurringError(localErrorMessage(error, "Recurring data could not be loaded.")); });
-      void api.listReview(peoplePlacesScope(state)).then((nextReview) => { if (current) { setReview(nextReview.items); setReviewError(undefined); } }).catch((error) => { if (current) setReviewError(localErrorMessage(error, "Review data could not be loaded.")); });
-    }
     const periodScope = comparisonScope(state, workspaceContext);
     const periodKey = JSON.stringify(periodScope);
     if (view === "compare") {
@@ -206,11 +196,6 @@ export default function Page() {
     setActivityRevision((value) => value + 1);
   }
 
-  async function excludeFromInsights(transactionId: string) {
-    await api.setTransactionInsightState(transactionId, "excluded");
-    setActivityRevision((value) => value + 1);
-  }
-
   function leaveDemoWorkspace() {
     try {
       window.localStorage.removeItem(demoWorkspaceKey);
@@ -235,7 +220,6 @@ export default function Page() {
         {view === "this-month" && <MonthOverview lens={lens} monthly={monthly} state={state} scope={scope} />}
         {view === "all-activity" && <section className="view-intro"><p className="eyebrow">Your private record</p><h1>All activity</h1><p className="scope-note">Scope: {scope}</p><p className="intro">Search a person, account, place, or anything else you remember.</p></section>}
         {view === "people-places" && <MerchantView scope={scope} flows={lens.lens} peoplePlaces={peoplePlaces} query={state.query} onSearch={(query) => changeScope({ query, offset: undefined, selected: undefined })} onShowActivity={(patch) => changeScope(patch, "all-activity")} loadError={peoplePlacesError} />}
-        {view === "patterns" && <><RecurringView scope={scope} recurring={recurring} query={state.query} onSearch={(query) => changeScope({ query, offset: undefined, selected: undefined })} loadError={recurringError} /><ReviewView review={review} loadError={reviewError} onExclude={excludeFromInsights} /></>}
         {view === "compare" && comparisonView}
         {(view === "this-month" || view === "all-activity") && <TransactionLedger page={transactions} lens={lens} state={state} onScopeChange={changeScope} onSelect={select} selectedForGrouping={groupIds} onToggleGrouping={toggleGrouping} />}
         {(view === "this-month" || view === "all-activity") && activeSelected && <SourcePanel key={activeSelected.transaction_id} transaction={activeSelected} onCorrectMerchant={correctMerchant} onClose={() => { setSelected(null); changeScope({ selected: undefined }); }} />}
