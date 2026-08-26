@@ -8,6 +8,7 @@ import duckdb
 from fastapi import Depends, Request
 
 from spend_memory.enrichment.models import SearchQuery
+from spend_memory.enrichment.normalization import normalize_descriptor
 from spend_memory.enrichment.repository import EnrichmentRepository
 from spend_memory.ingestion.parsers.canonical_csv import CanonicalCsvParser
 from spend_memory.ingestion.parsers.synthetic_pdf_a import SyntheticAedTabularPdfParser
@@ -141,11 +142,20 @@ def _safe_local_path(path: Path, root: Path) -> Path:
 
 
 def _seed_demo_enrichment(repository: EnrichmentRepository) -> None:
-    for merchant_name, descriptors, _category_label in _DEMO_MERCHANTS:
+    with duckdb.connect(str(repository.database_path), read_only=True) as connection:
+        transactions = connection.execute(
+            "SELECT raw_transaction_id, description_text FROM raw_transactions"
+        ).fetchall()
+    for merchant_name, descriptors, category_label in _DEMO_MERCHANTS:
         merchant = repository.create_merchant(merchant_name)
         for descriptor in descriptors:
             repository.confirm_alias(descriptor, merchant.merchant_id)
         repository.record_confirmed_merchant_currency(merchant.merchant_id, "AED")
+        category = repository.create_category(category_label)
+        aliases = tuple(normalize_descriptor(descriptor) for descriptor in descriptors)
+        for transaction_id, description in transactions:
+            if any(alias in normalize_descriptor(description) for alias in aliases):
+                repository.set_transaction_category_override(transaction_id, category.category_id)
 
 
 def _verify_demo_quality(repository: EnrichmentRepository) -> None:

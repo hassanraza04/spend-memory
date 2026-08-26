@@ -776,7 +776,7 @@ class ImportRepository:
                 ],
             )
 
-    def _validate_pdf(self, document: bytes, password: str | None) -> None:
+    def _validate_pdf(self, document: bytes, password: str | None = None) -> None:
         timeout_seconds = self.limits.pdf_preflight_timeout_seconds
         if timeout_seconds <= 0:
             raise ImportRepositoryError("pdf_preflight_timeout")
@@ -785,9 +785,14 @@ class ImportRepository:
 
         process_context = multiprocessing.get_context("spawn")
         receive_result, send_result = process_context.Pipe(duplex=False)
+        worker_args = (
+            (document, self.limits, send_result)
+            if password is None
+            else (document, password, self.limits, send_result)
+        )
         worker = process_context.Process(
             target=_pdf_preflight_worker,
-            args=(document, password, self.limits, send_result),
+            args=worker_args,
         )
         try:
             worker.start()
@@ -857,10 +862,18 @@ def _fsync_directory(directory: Path) -> None:
 
 def _pdf_preflight_worker(
     document: bytes,
-    password: str | None,
-    limits: ImportLimits,
-    result_connection,
+    password_or_limits: str | ImportLimits | None,
+    limits_or_connection: ImportLimits | object,
+    result_connection=None,
 ) -> None:
+    if result_connection is None:
+        password = None
+        limits = password_or_limits
+        result_connection = limits_or_connection
+    else:
+        password = password_or_limits
+        limits = limits_or_connection
+    assert isinstance(limits, ImportLimits)
     error_code: str | None = None
     try:
         apply_resource_limits(limits.pdf_preflight_resource_limits())
