@@ -41,7 +41,7 @@ def serialize_transaction(row: SearchRow) -> TransactionResponse:
         direction=transaction.direction,
         merchant_id=row.merchant_id,
         merchant=row.merchant_name or statement_label(transaction.description),
-        category=row.category.category_label,
+        category=row.category.category_label if row.category.category_id is not None else None,
         counterparty=row.counterparty_label,
         state=row.state,
         source=SourceEvidenceResponse(

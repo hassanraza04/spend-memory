@@ -67,6 +67,7 @@ class _Entities:
     def __init__(self) -> None:
         self.aliases: list[tuple[str, UUID]] = []
         self.overrides: list[tuple[UUID, UUID]] = []
+        self.cleared: list[UUID] = []
 
     def list_merchant_evidence(self) -> list[_Merchant]:
         return [
@@ -101,6 +102,9 @@ class _Entities:
 
     def set_trusted_transaction_category_override(self, transaction_id: UUID, category_id: UUID) -> None:
         self.overrides.append((transaction_id, category_id))
+
+    def clear_trusted_transaction_category_override(self, transaction_id: UUID) -> None:
+        self.cleared.append(transaction_id)
 
 
 def _row(
@@ -451,3 +455,13 @@ def test_entity_corrections_only_write_local_annotations(tmp_path: Path) -> None
     assert merchant.status_code == transaction.status_code == 200
     assert repository.aliases == [("METRO MART", UUID(int=1))]
     assert repository.overrides == [(UUID(int=1), UUID(int=2)), (UUID(int=10), UUID(int=2))]
+
+
+def test_transaction_category_removal_only_clears_the_selected_override(tmp_path: Path) -> None:
+    repository = _Entities()
+    response = _client(tmp_path, repository).delete(
+        "/api/v1/transactions/00000000-0000-0000-0000-00000000000a/category"
+    )
+
+    assert response.status_code == 200
+    assert repository.cleared == [UUID(int=10)]

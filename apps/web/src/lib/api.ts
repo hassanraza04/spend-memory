@@ -45,7 +45,7 @@ export type Transaction = {
   direction: Direction;
   merchant_id?: string | null;
   merchant: string | null;
-  category: string;
+  category: string | null;
   counterparty: string | null;
   state: string;
   source: {

@@ -329,3 +329,15 @@ def correct_transaction_category(
     except ValueError:
         raise ApiError("untrusted_transaction", "The transaction is not in trusted records.", 422) from None
     return MutationResponse()
+
+
+@router.delete("/transactions/{transaction_id}/category", response_model=MutationResponse)
+def clear_transaction_category(
+    transaction_id: UUID,
+    repository: Annotated[EnrichmentRepository, Depends(get_enrichment_repository)],
+) -> MutationResponse:
+    try:
+        repository.clear_trusted_transaction_category_override(transaction_id)
+    except ValueError:
+        raise ApiError("untrusted_transaction", "The transaction is not in trusted records.", 422) from None
+    return MutationResponse()

@@ -617,6 +617,27 @@ class EnrichmentRepository:
                 connection.execute("ROLLBACK")
                 raise
 
+    def clear_trusted_transaction_category_override(self, raw_transaction_id: UUID) -> None:
+        with (
+            database_write_lock(self.database_path),
+            duckdb.connect(str(self.database_path)) as connection,
+        ):
+            connection.execute("BEGIN TRANSACTION")
+            try:
+                if connection.execute(
+                    "SELECT 1 FROM analytics.mart_transactions WHERE raw_transaction_id = ?",
+                    [raw_transaction_id],
+                ).fetchone() is None:
+                    raise ValueError("trusted_transaction_required")
+                connection.execute(
+                    "DELETE FROM transaction_category_overrides WHERE raw_transaction_id = ?",
+                    [raw_transaction_id],
+                )
+                connection.execute("COMMIT")
+            except BaseException:
+                connection.execute("ROLLBACK")
+                raise
+
     def find_transaction_category_override(
         self, raw_transaction_id: UUID
     ) -> Category | None:

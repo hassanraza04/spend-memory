@@ -155,7 +155,7 @@ class TransactionResponse(BaseModel):
     direction: Direction
     merchant_id: UUID | None
     merchant: str | None
-    category: str
+    category: str | None
     counterparty: str | None
     state: str
     source: SourceEvidenceResponse

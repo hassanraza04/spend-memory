@@ -75,7 +75,7 @@ def test_transactions_page_trusted_rows_and_source_evidence(tmp_path: Path) -> N
                 "direction": "debit",
                 "merchant_id": None,
                 "merchant": "Rina Lunch",
-                "category": "uncategorized",
+                "category": None,
                 "counterparty": None,
                 "state": "unresolved",
                 "source": {
