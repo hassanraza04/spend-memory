@@ -25,6 +25,8 @@ export type MonthlyInsight = CurrencyFlow & { period_start: string; categories: 
 export type MonthlyInsights = { months: MonthlyInsight[] };
 
 export type WorkspaceLens = { lens: CurrencyFlow[]; trend: TrendBucket[] };
+export type BalancePoint = { transaction_id: string; transaction_date: string; account: string | null; currency: string; balance_minor: number };
+export type Balances = { points: BalancePoint[] };
 export type WorkspaceContext = {
   firstTransactionDate: string | null;
   lastTransactionDate: string | null;
@@ -114,6 +116,10 @@ export class ApiClient {
 
   async listExcludedTransactions(scope: TransactionScope = {}): Promise<Page<Transaction>> {
     return this.request<Page<Transaction>>(`/excluded-transactions${query(scope)}`);
+  }
+
+  async getBalances(scope: TransactionScope = {}): Promise<Balances> {
+    return this.request<Balances>(`/balances${query(scope)}`);
   }
 
   async setTransactionInsightState(

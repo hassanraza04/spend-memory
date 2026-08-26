@@ -1,14 +1,16 @@
-import type { MonthlyInsight, MonthlyInsights, WorkspaceLens } from "../lib/api";
+import type { Balances, MonthlyInsight, MonthlyInsights, WorkspaceLens } from "../lib/api";
 import { formatMoney } from "../lib/format";
 import { toWorkspaceHref, type WorkspaceState } from "../lib/url-state";
 import { LensSummary } from "./lens-summary";
+import { BalanceOverview } from "./balance-overview";
 
-export function MonthOverview({ lens, monthly, state, scope }: Readonly<{ lens: WorkspaceLens; monthly: MonthlyInsights; state: WorkspaceState; scope: string }>) {
+export function MonthOverview({ lens, monthly, balances, state, scope }: Readonly<{ lens: WorkspaceLens; monthly: MonthlyInsights; balances: Balances; state: WorkspaceState; scope: string }>) {
   return (
     <section className="month-overview" aria-labelledby="monthly-question">
       <p className="eyebrow">Your private record</p>
       <div className="overview-heading"><div><h1 id="monthly-question">What happened this month?</h1><p className="intro">Here is the exact trusted activity in your current scope.</p><p className="scope-note">Scope: {scope}</p></div><a className="quiet-link" href={toWorkspaceHref(state, "compare")}>Compare these periods</a></div>
       <LensSummary flows={lens.lens} />
+      <BalanceOverview points={balances.points} />
       <ActivityTimeline months={monthly.months} />
     </section>
   );

@@ -11,6 +11,10 @@ _TRANSFER_PARTY = re.compile(
     r"\b(?:IBFT|TRANSFER)\b.*?\b(?:FROM|FR|TO)\s*:?\s*(?P<label>.+)",
     re.IGNORECASE,
 )
+_BANK_NOTICE = re.compile(
+    r"\s+(?:OF\s+CHARGES|KINDLY\s+VISIT|FOR\s+(?:MORE\s+)?DETAILS)\b.*$",
+    re.IGNORECASE,
+)
 
 
 def statement_label(description: str) -> str:
@@ -25,5 +29,6 @@ def statement_label(description: str) -> str:
 
 def _clean_label(value: str) -> str:
     value = " ".join(value.split()).strip(" -,:;")
+    value = _BANK_NOTICE.sub("", value).strip(" -,:;")
     value = re.sub(r"\s+(?:PAK|PK)\.?$", "", value, flags=re.IGNORECASE)
     return value.title()

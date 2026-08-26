@@ -11,7 +11,7 @@ import { ComparisonView } from "../components/comparison-view";
 import { DataView } from "../components/data-view";
 import { SourcePanel } from "../components/source-panel";
 import { TransactionLedger } from "../components/transaction-ledger";
-import { ApiClient, ApiClientError, localErrorMessage, type MonthlyInsights, type Page as ApiPage, type PeoplePlace, type PeriodExplanation, type Transaction, type WorkspaceContext, type WorkspaceLens } from "../lib/api";
+import { ApiClient, ApiClientError, localErrorMessage, type Balances, type MonthlyInsights, type Page as ApiPage, type PeoplePlace, type PeriodExplanation, type Transaction, type WorkspaceContext, type WorkspaceLens } from "../lib/api";
 import { mergeWorkspaceState, toWorkspaceHref, workspaceStateFrom, workspaceViewFrom, type WorkspaceState, type WorkspaceView } from "../lib/url-state";
 
 const api = new ApiClient();
@@ -63,6 +63,7 @@ export default function Page() {
   const [transactions, setTransactions] = useState<ApiPage<Transaction> | null>(null);
   const [lens, setLens] = useState<WorkspaceLens | null>(null);
   const [monthly, setMonthly] = useState<MonthlyInsights>({ months: [] });
+  const [balances, setBalances] = useState<Balances>({ points: [] });
   const [hasWorkspace, setHasWorkspace] = useState<boolean | null>(null);
   const [selected, setSelected] = useState<Transaction | null>(null);
   const [groupIds, setGroupIds] = useState<string[]>([]);
@@ -145,6 +146,15 @@ export default function Page() {
   }, [activityRevision, hasWorkspace, state, view]);
 
   useEffect(() => {
+    if (!hasWorkspace || view !== "this-month") return;
+    let current = true;
+    void api.getBalances({ after: state.after, before: state.before, account: state.account, currency: state.currency }).then((result) => {
+      if (current) setBalances(Array.isArray(result.points) ? result : { points: [] });
+    }).catch(() => { if (current) setBalances({ points: [] }); });
+    return () => { current = false; };
+  }, [activityRevision, hasWorkspace, state.account, state.after, state.before, state.currency, view]);
+
+  useEffect(() => {
     if (!hasWorkspace) return;
     let current = true;
     if (view === "people-places") void api.listPeoplePlaces(peoplePlacesScope(state)).then((nextPeoplePlaces) => { if (current) { setPeoplePlaces(nextPeoplePlaces.items); setPeoplePlacesError(undefined); } }).catch((error) => { if (current) setPeoplePlacesError(localErrorMessage(error, "People and places could not be loaded from the local record.")); });
@@ -217,7 +227,7 @@ export default function Page() {
   return (
     <AppShell onNavigate={navigateToView}>
       {view === "data" && hasWorkspace !== false ? <DataView scope={apiScope(state)} onSearch={(query) => changeScope({ query, offset: undefined, selected: undefined })} onDeleted={leaveDemoWorkspace} /> : view === "compare" && hasWorkspace === false ? comparisonView : hasWorkspace === null ? <section className="record-view" aria-busy="true"><p className="eyebrow">Loading local record</p><h1>Opening your activity</h1></section> : !hasRecord ? <FirstRun ready onReady={refreshWorkspaceContext} /> : <>
-        {view === "this-month" && <MonthOverview lens={lens} monthly={monthly} state={state} scope={scope} />}
+        {view === "this-month" && <MonthOverview lens={lens} monthly={monthly} balances={balances} state={state} scope={scope} />}
         {view === "all-activity" && <section className="view-intro"><p className="eyebrow">Your private record</p><h1>All activity</h1><p className="scope-note">Scope: {scope}</p><p className="intro">Search a person, account, place, or anything else you remember.</p></section>}
         {view === "people-places" && <MerchantView scope={scope} flows={lens.lens} peoplePlaces={peoplePlaces} query={state.query} onSearch={(query) => changeScope({ query, offset: undefined, selected: undefined })} onShowActivity={(patch) => changeScope(patch, "all-activity")} loadError={peoplePlacesError} />}
         {view === "compare" && comparisonView}

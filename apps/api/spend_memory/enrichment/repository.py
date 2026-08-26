@@ -70,6 +70,15 @@ class CategorySummary:
 
 
 @dataclass(frozen=True)
+class BalancePoint:
+    transaction_id: UUID
+    transaction_date: date
+    account: str | None
+    currency: str
+    balance_minor: int
+
+
+@dataclass(frozen=True)
 class ReviewEvidence:
     candidate_id: UUID
     kind: str
@@ -286,6 +295,46 @@ class EnrichmentRepository:
 
     def list_search_rows(self) -> list[SearchRow]:
         return self._list_search_rows("included")
+
+    def list_verified_balance_points(
+        self,
+        *,
+        after: date | None = None,
+        before: date | None = None,
+        account: str | None = None,
+        currency: str | None = None,
+    ) -> list[BalancePoint]:
+        conditions = ["checks.balance_check_status = 'pass'"]
+        values: list[object] = []
+        for condition, value in (
+            ("checks.transaction_date >= ?", after),
+            ("checks.transaction_date < ?", before),
+            ("checks.account_identity = ?", account),
+            ("checks.currency = ?", currency),
+        ):
+            if value is not None:
+                conditions.append(condition)
+                values.append(value)
+        try:
+            with duckdb.connect(str(self.database_path), read_only=True) as connection:
+                rows = connection.execute(
+                    """
+                    SELECT checks.raw_transaction_id, checks.transaction_date,
+                        checks.account_identity, checks.currency,
+                        checks.current_balance_minor
+                    FROM analytics.int_running_balance_checks AS checks
+                    JOIN analytics.mart_transactions AS transactions
+                      ON checks.raw_transaction_id = transactions.raw_transaction_id
+                    WHERE """ + " AND ".join(conditions) + """
+                    ORDER BY checks.account_identity, checks.currency,
+                        checks.transaction_date, checks.source_ordinal,
+                        checks.raw_transaction_id
+                    """,
+                    values,
+                ).fetchall()
+        except duckdb.CatalogException as error:
+            raise RuntimeError("trusted_balance_unavailable") from error
+        return [BalancePoint(*row) for row in rows]
 
     def list_excluded_search_rows(self) -> list[SearchRow]:
         return self._list_search_rows("excluded")

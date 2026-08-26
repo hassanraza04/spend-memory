@@ -111,6 +111,31 @@ class TransactionPath(BaseModel):
     transaction_id: UUID
 
 
+class BalanceQuery(BaseModel):
+    after: date | None = None
+    before: date | None = None
+    account: str | None = None
+    currency: str | None = Field(default=None, min_length=1, max_length=12)
+
+    @model_validator(mode="after")
+    def validate_date_range(self) -> "BalanceQuery":
+        if self.after is not None and self.before is not None and self.after >= self.before:
+            raise ValueError("after_must_precede_before")
+        return self
+
+
+class BalancePointResponse(BaseModel):
+    transaction_id: UUID
+    transaction_date: date
+    account: str | None
+    currency: str
+    balance_minor: int
+
+
+class BalanceResponse(BaseModel):
+    points: tuple[BalancePointResponse, ...]
+
+
 class SourceEvidenceResponse(BaseModel):
     document: str
     ordinal: int

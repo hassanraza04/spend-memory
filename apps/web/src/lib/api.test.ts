@@ -73,6 +73,15 @@ describe("ApiClient", () => {
     expect(fetchMock).toHaveBeenCalledWith("/api/v1/workspace-context", undefined);
   });
 
+  it("gets verified balance points with the active account and currency scope", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ points: [{ transaction_id: "11111111-1111-1111-1111-111111111111", transaction_date: "2026-04-12", account: "Daily", currency: "AED", balance_minor: 12811055 }] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(new ApiClient().getBalances({ after: "2026-04-01", before: "2026-05-01", account: "Daily", currency: "AED" })).resolves.toEqual({ points: [{ transaction_id: "11111111-1111-1111-1111-111111111111", transaction_date: "2026-04-12", account: "Daily", currency: "AED", balance_minor: 12811055 }] });
+
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/balances?after=2026-04-01&before=2026-05-01&account=Daily&currency=AED", undefined);
+  });
+
   it("lists typed people and places with the shared query scope", async () => {
     const grouped = {
       items: [{
