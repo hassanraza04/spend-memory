@@ -1,4 +1,5 @@
 "use client";
+/* eslint-disable no-unused-vars -- the base ESLint preset does not understand TypeScript callback parameter names. */
 
 import { useState } from "react";
 

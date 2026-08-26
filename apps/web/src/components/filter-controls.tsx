@@ -1,5 +1,6 @@
 "use client";
 /* eslint-disable no-unused-vars -- the base ESLint preset does not understand TypeScript callback parameter names. */
+/* eslint-disable react-hooks/set-state-in-effect -- controlled fields must follow the URL-owned workspace state after navigation. */
 
 import { useEffect, useState } from "react";
 

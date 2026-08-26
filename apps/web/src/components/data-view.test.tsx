@@ -11,6 +11,13 @@ describe("DataView", () => {
     expect(screen.getByRole("link", { name: "Export current CSV" }).getAttribute("href")).toContain("account=Daily");
   });
 
+  it("keeps export and excluded search in separately labelled groups", () => {
+    render(<DataView scope={{ account: "Daily" }} />);
+
+    expect(screen.getByRole("region", { name: "Export activity" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Excluded activity" })).toBeTruthy();
+  });
+
   it("requires the exact typed confirmation and closes with Escape", async () => {
     const fetchMock = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ status: "deleted" }), { status: 200 })));
     vi.stubGlobal("fetch", fetchMock);

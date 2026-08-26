@@ -318,12 +318,8 @@ def correct_merchant(
 ) -> MutationResponse:
     if repository.get_merchant(merchant_id) is None:
         raise ApiError("merchant_not_found", "The merchant was not found.", 404)
-    if correction.category_id is not None and repository.get_category(correction.category_id) is None:
-        raise ApiError("category_not_found", "The category was not found.", 404)
     if correction.descriptor is not None:
         repository.confirm_alias(correction.descriptor, merchant_id)
-    if correction.category_id is not None:
-        repository.assign_merchant_category(merchant_id, correction.category_id)
     try:
         refresh.refresh()
     except LocalRefreshError:

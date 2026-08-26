@@ -1,10 +1,11 @@
+import type { ReactNode } from "react";
 import type { Balances, MonthlyInsight, MonthlyInsights, WorkspaceLens } from "../lib/api";
 import { formatMoney } from "../lib/format";
 import { toWorkspaceHref, type WorkspaceState } from "../lib/url-state";
 import { LensSummary } from "./lens-summary";
 import { BalanceOverview } from "./balance-overview";
 
-export function MonthOverview({ lens, monthly, balances, state, scope }: Readonly<{ lens: WorkspaceLens; monthly: MonthlyInsights; balances: Balances; state: WorkspaceState; scope: string }>) {
+export function MonthOverview({ lens, monthly, balances, state, scope, insights }: Readonly<{ lens: WorkspaceLens; monthly: MonthlyInsights; balances: Balances; state: WorkspaceState; scope: string; insights?: ReactNode }>) {
   return (
     <section className="month-overview" aria-labelledby="monthly-question">
       <p className="eyebrow">Your private record</p>
@@ -12,6 +13,7 @@ export function MonthOverview({ lens, monthly, balances, state, scope }: Readonl
       <LensSummary flows={lens.lens} />
       <BalanceOverview points={balances.points} />
       <ActivityTimeline months={monthly.months} />
+      {insights}
     </section>
   );
 }

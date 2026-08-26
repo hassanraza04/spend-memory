@@ -10,10 +10,12 @@ import { MerchantView } from "../components/merchant-view";
 import { MonthOverview } from "../components/month-overview";
 import { ComparisonView } from "../components/comparison-view";
 import { DataView } from "../components/data-view";
+import { RecurringView } from "../components/recurring-view";
+import { ReviewView } from "../components/review-view";
 import { SourcePanel } from "../components/source-panel";
 import { SelectionActionBar } from "../components/selection-action-bar";
 import { TransactionLedger } from "../components/transaction-ledger";
-import { ApiClient, ApiClientError, localErrorMessage, type Balances, type Category, type MonthlyInsights, type Page as ApiPage, type PeoplePlace, type PeriodExplanation, type Transaction, type WorkspaceContext, type WorkspaceLens } from "../lib/api";
+import { ApiClient, ApiClientError, localErrorMessage, type Balances, type Category, type MonthlyInsights, type Page as ApiPage, type PeoplePlace, type PeriodExplanation, type RecurringCandidate, type ReviewCandidate, type Transaction, type WorkspaceContext, type WorkspaceLens } from "../lib/api";
 import { mergeWorkspaceState, toWorkspaceHref, workspaceStateFrom, workspaceViewFrom, type WorkspaceState, type WorkspaceView } from "../lib/url-state";
 
 const api = new ApiClient();
@@ -45,6 +47,12 @@ function comparisonScope(state: WorkspaceState, context?: WorkspaceContext): Rec
   return { before_start: beforeStart, before_end: after, after_start: after, after_end: before, account, currency };
 }
 
+function latestCompleteMonthRange(today = new Date()): Pick<WorkspaceState, "after" | "before"> {
+  const start = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 1, 1));
+  const end = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
+  return { after: start.toISOString().slice(0, 10), before: end.toISOString().slice(0, 10) };
+}
+
 function scopeHeading(state: WorkspaceState): string {
   const period = state.after && state.before ? `${state.after} to ${state.before}` : state.after ? `From ${state.after}` : state.before ? `Before ${state.before}` : "All local activity";
   return [period, state.account && `Account: ${state.account}`, state.currency && `Currency: ${state.currency}`, state.direction && `Direction: ${state.direction}`].filter(Boolean).join(" · ");
@@ -66,6 +74,10 @@ export default function Page() {
   const [lens, setLens] = useState<WorkspaceLens | null>(null);
   const [monthly, setMonthly] = useState<MonthlyInsights>({ months: [] });
   const [balances, setBalances] = useState<Balances>({ points: [] });
+  const [recurring, setRecurring] = useState<RecurringCandidate[]>([]);
+  const [review, setReview] = useState<ReviewCandidate[]>([]);
+  const [recurringError, setRecurringError] = useState<string>();
+  const [reviewError, setReviewError] = useState<string>();
   const [hasWorkspace, setHasWorkspace] = useState<boolean | null>(null);
   const [selected, setSelected] = useState<Transaction | null>(null);
   const [activitySelection, setActivitySelection] = useState<string[]>([]);
@@ -77,6 +89,7 @@ export default function Page() {
   const [comparison, setComparison] = useState<{ key: string; value: PeriodExplanation }>();
   const [activityRevision, setActivityRevision] = useState(0);
   const [contextRevision, setContextRevision] = useState(0);
+  const pendingActivitySelection = useRef<string[]>([]);
 
   useEffect(() => { stateRef.current = state; }, [state]);
 
@@ -118,6 +131,9 @@ export default function Page() {
         const firstPair = context.accounts.find((option) => option.currencies.length);
         if (firstPair) next = { ...next, account: firstPair.account, currency: firstPair.currencies[0] };
       }
+      if (view === "compare" && !currentState.after && !currentState.before) {
+        next = { ...next, ...latestCompleteMonthRange() };
+      }
       if (next !== currentState) {
         window.history.replaceState({}, "", toWorkspaceHref(next, view));
         setState(next);
@@ -157,6 +173,24 @@ export default function Page() {
     }).catch(() => { if (current) setBalances({ points: [] }); });
     return () => { current = false; };
   }, [activityRevision, hasWorkspace, state.account, state.after, state.before, state.currency, view]);
+
+  useEffect(() => {
+    if (!hasWorkspace || view !== "this-month") return;
+    let current = true;
+    const scope = apiScope(state);
+    void Promise.allSettled([api.listRecurring(scope), api.listReview(scope)]).then(([nextRecurring, nextReview]) => {
+      if (!current) return;
+      if (nextRecurring.status === "fulfilled") { setRecurring(nextRecurring.value.items.filter((item) => typeof item.candidate_id === "string")); setRecurringError(undefined); } else { setRecurring([]); setRecurringError(localErrorMessage(nextRecurring.reason, "Recurring insights could not be loaded.")); }
+      if (nextReview.status === "fulfilled") { setReview(nextReview.value.items.filter((item) => typeof item.candidate_id === "string")); setReviewError(undefined); } else { setReview([]); setReviewError(localErrorMessage(nextReview.reason, "Review insights could not be loaded.")); }
+    });
+    return () => { current = false; };
+  }, [activityRevision, hasWorkspace, state, view]);
+
+  useEffect(() => {
+    if (view !== "all-activity" || pendingActivitySelection.current.length === 0) return;
+    setActivitySelection(pendingActivitySelection.current);
+    pendingActivitySelection.current = [];
+  }, [transactions, view]);
 
   useEffect(() => {
     if (!hasWorkspace || view !== "all-activity") return;
@@ -215,6 +249,11 @@ export default function Page() {
     setActivitySelection((ids) => ids.includes(transactionId) ? ids.filter((id) => id !== transactionId) : [...ids, transactionId]);
   }
 
+  function reviewSelectedActivity(transactionIds: string[]) {
+    pendingActivitySelection.current = transactionIds;
+    changeScope({}, "all-activity");
+  }
+
   async function assignCategory(categoryId: string) {
     if (!activitySelection.length) return;
     await Promise.all(activitySelection.map((transactionId) => api.setTransactionCategory(transactionId, categoryId)));
@@ -256,11 +295,11 @@ export default function Page() {
   const currentComparisonKey = JSON.stringify(currentComparisonScope);
   const currentComparisonError = comparisonError?.key === currentComparisonKey ? comparisonError : undefined;
   const scope = scopeHeading(state);
-  const comparisonView = <ComparisonView accounts={workspaceContext?.accounts ?? []} account={state.account} currency={state.currency} scope={scope} hasWorkspace={hasWorkspace === true} hasPreviousPeriod={Object.keys(currentComparisonScope).length > 0 && !currentComparisonError?.missingPrevious} comparison={comparison?.key === currentComparisonKey ? comparison.value : undefined} loadError={currentComparisonError?.message} onScopeChange={changeScope} />;
+  const comparisonView = <ComparisonView accounts={workspaceContext?.accounts ?? []} account={state.account} currency={state.currency} after={state.after} scope={scope} hasWorkspace={hasWorkspace === true} hasPreviousPeriod={Object.keys(currentComparisonScope).length > 0 && !currentComparisonError?.missingPrevious} comparison={comparison?.key === currentComparisonKey ? comparison.value : undefined} loadError={currentComparisonError?.message} onScopeChange={changeScope} />;
   return (
     <AppShell onNavigate={navigateToView}>
-      {view === "data" && hasWorkspace !== false ? <DataView scope={apiScope(state)} onSearch={(query) => changeScope({ query, offset: undefined, selected: undefined })} onDeleted={leaveDemoWorkspace} /> : view === "compare" && hasWorkspace === false ? comparisonView : hasWorkspace === null ? <section className="record-view" aria-busy="true"><p className="eyebrow">Loading local record</p><h1>Opening your activity</h1></section> : !hasRecord ? <FirstRun ready onReady={refreshWorkspaceContext} /> : <>
-        {view === "this-month" && <MonthOverview lens={lens} monthly={monthly} balances={balances} state={state} scope={scope} />}
+      {view === "data" && hasWorkspace !== false ? <DataView scope={apiScope(state)} onDeleted={leaveDemoWorkspace} /> : view === "compare" && hasWorkspace === false ? comparisonView : hasWorkspace === null ? <section className="record-view" aria-busy="true"><p className="eyebrow">Loading local record</p><h1>Opening your activity</h1></section> : !hasRecord ? <FirstRun ready onReady={refreshWorkspaceContext} /> : <>
+        {view === "this-month" && <MonthOverview lens={lens} monthly={monthly} balances={balances} state={state} scope={scope} insights={<><RecurringView recurring={recurring} loadError={recurringError} /><ReviewView review={review} loadError={reviewError} onReview={reviewSelectedActivity} /></>} />}
         {view === "all-activity" && <section className="view-intro"><p className="eyebrow">Your private record</p><h1>All activity</h1><p className="scope-note">Scope: {scope}</p><p className="intro">Search a person, account, place, or anything else you remember.</p></section>}
         {view === "people-places" && <MerchantView scope={scope} flows={lens.lens} peoplePlaces={peoplePlaces} query={state.query} onSearch={(query) => changeScope({ query, offset: undefined, selected: undefined })} onShowActivity={(patch) => changeScope(patch, "all-activity")} loadError={peoplePlacesError} />}
         {view === "compare" && comparisonView}

@@ -409,12 +409,13 @@ class ReviewCandidateResponse(BaseModel):
 
 
 class MerchantCorrectionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     descriptor: str | None = Field(default=None, min_length=1, max_length=500)
-    category_id: UUID | None = None
 
     @model_validator(mode="after")
     def requires_a_change(self) -> "MerchantCorrectionRequest":
-        if self.descriptor is None and self.category_id is None:
+        if self.descriptor is None:
             raise ValueError("merchant_correction_required")
         return self
 

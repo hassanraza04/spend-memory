@@ -452,7 +452,7 @@ def test_entity_corrections_only_write_local_annotations(tmp_path: Path) -> None
 
     merchant = client.patch(
         "/api/v1/merchants/00000000-0000-0000-0000-000000000001",
-        json={"descriptor": "METRO MART", "category_id": "00000000-0000-0000-0000-000000000002"},
+        json={"descriptor": "METRO MART"},
     )
     transaction = client.patch(
         "/api/v1/transactions/00000000-0000-0000-0000-00000000000a",
@@ -461,7 +461,16 @@ def test_entity_corrections_only_write_local_annotations(tmp_path: Path) -> None
 
     assert merchant.status_code == transaction.status_code == 200
     assert repository.aliases == [("METRO MART", UUID(int=1))]
-    assert repository.overrides == [(UUID(int=1), UUID(int=2)), (UUID(int=10), UUID(int=2))]
+    assert repository.overrides == [(UUID(int=10), UUID(int=2))]
+
+
+def test_merchant_corrections_reject_merchant_wide_categories(tmp_path: Path) -> None:
+    response = _client(tmp_path, _Entities()).patch(
+        "/api/v1/merchants/00000000-0000-0000-0000-000000000001",
+        json={"descriptor": "METRO MART", "category_id": "00000000-0000-0000-0000-000000000002"},
+    )
+
+    assert response.status_code == 422
 
 
 def test_transaction_category_removal_only_clears_the_selected_override(tmp_path: Path) -> None:
