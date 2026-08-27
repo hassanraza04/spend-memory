@@ -70,7 +70,7 @@ describe("ApiClient", () => {
       accounts: [{ account: "Everyday account", currencies: ["AED"] }],
     });
 
-    expect(fetchMock).toHaveBeenCalledWith("/api/v1/workspace-context", undefined);
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/workspace-context", { cache: "no-store" });
   });
 
   it("gets verified balance points with the active account and currency scope", async () => {
@@ -79,7 +79,7 @@ describe("ApiClient", () => {
 
     await expect(new ApiClient().getBalances({ after: "2026-04-01", before: "2026-05-01", account: "Daily", currency: "AED" })).resolves.toEqual({ points: [{ transaction_id: "11111111-1111-1111-1111-111111111111", transaction_date: "2026-04-12", account: "Daily", currency: "AED", balance_minor: 12811055 }] });
 
-    expect(fetchMock).toHaveBeenCalledWith("/api/v1/balances?after=2026-04-01&before=2026-05-01&account=Daily&currency=AED", undefined);
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/balances?after=2026-04-01&before=2026-05-01&account=Daily&currency=AED", { cache: "no-store" });
   });
 
   it("lists typed people and places with the shared query scope", async () => {
@@ -113,7 +113,7 @@ describe("ApiClient", () => {
     expect(result).toEqual(grouped);
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/people-places?after=2026-04-01&before=2026-05-01&account=Everyday&currency=AED&direction=debit&query=metro",
-      undefined,
+      { cache: "no-store" },
     );
   });
 

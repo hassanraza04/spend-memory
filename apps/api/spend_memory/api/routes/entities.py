@@ -336,6 +336,7 @@ def correct_transaction_category(
     transaction_id: UUID,
     correction: TransactionCorrectionRequest,
     repository: Annotated[EnrichmentRepository, Depends(get_enrichment_repository)],
+    refresh: Annotated[LocalWorkspaceRefresh, Depends(get_local_workspace_refresh)],
 ) -> MutationResponse:
     if repository.get_category(correction.category_id) is None:
         raise ApiError("category_not_found", "The category was not found.", 404)
@@ -343,6 +344,14 @@ def correct_transaction_category(
         repository.set_trusted_transaction_category_override(transaction_id, correction.category_id)
     except ValueError:
         raise ApiError("untrusted_transaction", "The transaction is not in trusted records.", 422) from None
+    try:
+        refresh.refresh()
+    except LocalRefreshError:
+        raise ApiError(
+            "local_refresh_failed",
+            "The category was saved, but local activity could not be refreshed.",
+            503,
+        ) from None
     return MutationResponse()
 
 
@@ -350,9 +359,18 @@ def correct_transaction_category(
 def clear_transaction_category(
     transaction_id: UUID,
     repository: Annotated[EnrichmentRepository, Depends(get_enrichment_repository)],
+    refresh: Annotated[LocalWorkspaceRefresh, Depends(get_local_workspace_refresh)],
 ) -> MutationResponse:
     try:
         repository.clear_trusted_transaction_category_override(transaction_id)
     except ValueError:
         raise ApiError("untrusted_transaction", "The transaction is not in trusted records.", 422) from None
+    try:
+        refresh.refresh()
+    except LocalRefreshError:
+        raise ApiError(
+            "local_refresh_failed",
+            "The category was cleared, but local activity could not be refreshed.",
+            503,
+        ) from None
     return MutationResponse()

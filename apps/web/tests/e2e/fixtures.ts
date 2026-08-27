@@ -5,13 +5,14 @@ import { resolve } from "node:path";
 const root = resolve(__dirname, "../../../..");
 const dataRoot = resolve(root, ".playwright/worker-0");
 const databasePath = resolve(dataRoot, "spend-memory.duckdb");
+const apiOrigin = process.env.PLAYWRIGHT_API_ORIGIN ?? "http://127.0.0.1:8000";
 
 export const fixturePath = (...parts: string[]) => resolve(root, "sample_data", ...parts);
 
 export const test = base.extend<{ freshRecord: () => Promise<void> }>({
   freshRecord: async ({ page }, run) => {
     await run(async () => {
-      const cleared = await page.request.delete("http://127.0.0.1:8000/api/v1/local-data", {
+      const cleared = await page.request.delete(`${apiOrigin}/api/v1/local-data`, {
         data: { confirmation: "DELETE LOCAL DATA" },
       });
       expect(cleared.ok()).toBe(true);

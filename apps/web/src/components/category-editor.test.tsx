@@ -18,6 +18,6 @@ describe("CategoryEditor", () => {
     expect(create).toHaveBeenCalledWith("Food");
     expect(assign).toHaveBeenNthCalledWith(1, "one", "food");
     expect(assign).toHaveBeenNthCalledWith(2, "two", "food");
-    expect(onSaved).toHaveBeenCalledOnce();
+    expect(onSaved).toHaveBeenCalledWith("Food");
   });
 });

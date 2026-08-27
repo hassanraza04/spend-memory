@@ -1,5 +1,7 @@
 from asyncio import Lock
+from os import environ
 from pathlib import Path
+from urllib.parse import urlparse
 
 import uvicorn
 from fastapi import FastAPI
@@ -21,10 +23,26 @@ LOCAL_API_PORT = 8000
 LOCAL_WEB_ORIGINS = {"http://127.0.0.1:3000", "http://localhost:3000"}
 
 
-def create_app(database_path: Path, data_directory: Path) -> FastAPI:
+def configured_web_origins() -> set[str]:
+    configured = environ.get("SPEND_MEMORY_ALLOWED_WEB_ORIGIN")
+    if configured is None:
+        return LOCAL_WEB_ORIGINS
+
+    parsed = urlparse(configured)
+    if parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
+        raise ValueError("SPEND_MEMORY_ALLOWED_WEB_ORIGIN must be a local web origin")
+    return {*LOCAL_WEB_ORIGINS, configured}
+
+
+def create_app(
+    database_path: Path,
+    data_directory: Path,
+    allowed_web_origins: set[str] | None = None,
+) -> FastAPI:
     app = FastAPI(title="Spend Memory API")
     app.state.settings = LocalSettings(database_path, data_directory, data_directory.parent)
     app.state.database_request_lock = Lock()
+    trusted_web_origins = allowed_web_origins or LOCAL_WEB_ORIGINS
 
     @app.middleware("http")
     async def serialize_local_database_access(request, call_next):
@@ -36,7 +54,7 @@ def create_app(database_path: Path, data_directory: Path) -> FastAPI:
         if (
             request.method in {"POST", "PATCH", "DELETE"}
             and (origin := request.headers.get("origin")) is not None
-            and origin not in LOCAL_WEB_ORIGINS
+            and origin not in trusted_web_origins
         ):
             return JSONResponse(
                 status_code=403,
@@ -60,7 +78,11 @@ def create_app(database_path: Path, data_directory: Path) -> FastAPI:
 
 
 settings = load_local_settings()
-app = create_app(settings.database_path, settings.data_directory)
+app = create_app(
+    settings.database_path,
+    settings.data_directory,
+    configured_web_origins(),
+)
 
 
 def run_local_api() -> None:

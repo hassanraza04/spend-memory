@@ -1,4 +1,5 @@
 "use client";
+/* eslint-disable no-unused-vars -- the base ESLint preset does not understand TypeScript callback parameter names. */
 
 import { useState } from "react";
 
@@ -6,7 +7,7 @@ import { ApiClient } from "../lib/api";
 
 const api = new ApiClient();
 
-export function CategoryEditor({ transactionIds, onSaved }: Readonly<{ transactionIds: string[]; onSaved?: () => void }>) {
+export function CategoryEditor({ transactionIds, onSaved }: Readonly<{ transactionIds: string[]; onSaved?: (label: string) => void }>) {
   const [label, setLabel] = useState("");
   const [state, setState] = useState<"ready" | "saving" | "saved" | "failed">("ready");
 
@@ -18,7 +19,7 @@ export function CategoryEditor({ transactionIds, onSaved }: Readonly<{ transacti
       await Promise.all(transactionIds.map((transactionId) => api.setTransactionCategory(transactionId, category.category_id)));
       setLabel("");
       setState("saved");
-      onSaved?.();
+      onSaved?.(category.label);
     } catch {
       setState("failed");
     }

@@ -172,3 +172,23 @@ def test_local_api_rejects_cross_origin_mutations(tmp_path: Path) -> None:
             "details": [],
         }
     }
+
+
+def test_local_api_allows_an_explicit_temporary_local_web_origin(tmp_path: Path) -> None:
+    app = create_app(
+        tmp_path / "spend-memory.duckdb",
+        tmp_path / "data",
+        {"http://127.0.0.1:3000", "http://127.0.0.1:3010"},
+    )
+
+    @app.post("/api/v1/mutation-probe")
+    def mutation_probe() -> dict[str, str]:
+        return {"status": "changed"}
+
+    response = TestClient(app).post(
+        "/api/v1/mutation-probe",
+        headers={"Origin": "http://127.0.0.1:3010"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "changed"}

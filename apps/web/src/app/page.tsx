@@ -82,6 +82,7 @@ export default function Page() {
   const [selected, setSelected] = useState<Transaction | null>(null);
   const [activitySelection, setActivitySelection] = useState<string[]>([]);
   const [groupingSelection, setGroupingSelection] = useState(false);
+  const [activityFeedback, setActivityFeedback] = useState("");
   const [categories, setCategories] = useState<Category[]>([]);
   const [peoplePlaces, setPeoplePlaces] = useState<PeoplePlace[]>([]);
   const [peoplePlacesError, setPeoplePlacesError] = useState<string>();
@@ -258,6 +259,7 @@ export default function Page() {
     if (!activitySelection.length) return;
     await Promise.all(activitySelection.map((transactionId) => api.setTransactionCategory(transactionId, categoryId)));
     setActivitySelection([]);
+    setActivityFeedback("Category applied to the selected entries.");
     setActivityRevision((value) => value + 1);
   }
 
@@ -265,6 +267,7 @@ export default function Page() {
     if (!activitySelection.length) return;
     await Promise.all(activitySelection.map((transactionId) => api.setTransactionInsightState(transactionId, "excluded")));
     setActivitySelection([]);
+    setActivityFeedback("Selected entries are excluded from insights.");
     setActivityRevision((value) => value + 1);
   }
 
@@ -305,9 +308,10 @@ export default function Page() {
         {view === "compare" && comparisonView}
         {(view === "this-month" || view === "all-activity") && <TransactionLedger page={transactions} lens={lens} state={state} onScopeChange={changeScope} onSelect={select} selectedForGrouping={view === "all-activity" ? activitySelection : []} onToggleGrouping={view === "all-activity" ? toggleGrouping : undefined} onToggleAll={view === "all-activity" ? (ids) => setActivitySelection((selectedIds) => ids.every((id) => selectedIds.includes(id)) ? selectedIds.filter((id) => !ids.includes(id)) : [...new Set([...selectedIds, ...ids])]) : undefined} />}
         {view === "all-activity" && <SelectionActionBar selectedCount={activitySelection.length} categories={categories} onAssignCategory={(categoryId) => void assignCategory(categoryId)} onGroup={() => setGroupingSelection(true)} onExclude={() => void excludeSelected()} onClear={() => { setActivitySelection([]); setGroupingSelection(false); }} />}
-        {view === "all-activity" && activitySelection.length > 0 && <CategoryEditor transactionIds={activitySelection} onSaved={() => { setActivitySelection([]); setActivityRevision((value) => value + 1); }} />}
+        {view === "all-activity" && activityFeedback && <p className="save-status" role="status">{activityFeedback}</p>}
+        {view === "all-activity" && activitySelection.length > 0 && <CategoryEditor transactionIds={activitySelection} onSaved={(label) => { setActivitySelection([]); setActivityFeedback(`${label} applied to the selected entries.`); setActivityRevision((value) => value + 1); }} />}
         {(view === "this-month" || view === "all-activity") && activeSelected && <SourcePanel key={activeSelected.transaction_id} transaction={activeSelected} onCorrectMerchant={correctMerchant} onClose={() => { setSelected(null); changeScope({ selected: undefined }); }} />}
-        {view === "all-activity" && groupingSelection && activitySelection.length > 0 && <CounterpartyEditor transactionIds={activitySelection} descriptor={activitySelection.length === 1 ? transactions.items.find((transaction) => transaction.transaction_id === activitySelection[0])?.description ?? "" : ""} onSaved={() => { setActivitySelection([]); setGroupingSelection(false); setActivityRevision((value) => value + 1); }} />}
+        {view === "all-activity" && groupingSelection && activitySelection.length > 0 && <CounterpartyEditor transactionIds={activitySelection} descriptor={activitySelection.length === 1 ? transactions.items.find((transaction) => transaction.transaction_id === activitySelection[0])?.description ?? "" : ""} onSaved={() => { setActivitySelection([]); setGroupingSelection(false); setActivityFeedback("Selected entries were grouped."); setActivityRevision((value) => value + 1); }} />}
       </>}
     </AppShell>
   );

@@ -5,6 +5,7 @@ import { localApiOrigin } from "./api-origin";
 describe("localApiOrigin", () => {
   it("allows the local API and Docker internal API origins", () => {
     expect(localApiOrigin("http://127.0.0.1:8000")).toBe("http://127.0.0.1:8000");
+    expect(localApiOrigin("http://127.0.0.1:8010")).toBe("http://127.0.0.1:8010");
     expect(localApiOrigin("http://api:8000")).toBe("http://api:8000");
   });
 
