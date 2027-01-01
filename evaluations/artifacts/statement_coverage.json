@@ -133,7 +133,7 @@
             "rows_lost": 7,
             "rows_held": 30,
             "wrong_rows_not_flagged": 2,
-            "asked_for_currency": 0
+            "asked_for_currency": 1
           },
           "poor scan": {
             "statements": 40,
