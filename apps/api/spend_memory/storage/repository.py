@@ -62,7 +62,8 @@ class ImportLimits:
     max_pdf_page_width_points: float = 14_400
     max_pdf_page_height_points: float = 14_400
     pdf_preflight_timeout_seconds: float = 5.0
-    # Long enough to read a scanned statement of several dozen pages.
+    # Long enough to read a scanned statement of several dozen pages. The web
+    # proxy has to wait longer than this: see proxyTimeout in next.config.ts.
     parser_timeout_seconds: float = 180.0
     max_parsed_transactions: int = 10_000
     parser_cpu_limit_seconds: int = 180
