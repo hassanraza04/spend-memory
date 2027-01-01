@@ -1,7 +1,7 @@
 """Rules for rows that OCR read badly."""
 
 import numpy as np
-from spend_memory.ingestion.ocr import _separate_uneven_cells
+from spend_memory.ingestion.page_image import separate_uneven_cells
 from spend_memory.ingestion.statement import TableRow, build_transactions
 from spend_memory.ingestion.table import Page, Word, read_tables
 
@@ -108,7 +108,7 @@ def test_wrapped_cells_are_moved_below_the_cell_beside_them() -> None:
     page[98:118, 200:380] = 0
     page[122:142, 200:380] = 0
 
-    strips = _separate_uneven_cells(page)
+    strips = separate_uneven_cells(page)
 
     assert [strip.top for strip in strips] == [0, 98, 98, 142]
     assert (strips[1].pixels[:, 200:] == 255).all()
