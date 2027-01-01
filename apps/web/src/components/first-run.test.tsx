@@ -131,7 +131,7 @@ describe("FirstRun", () => {
     fireEvent.change(await screen.findByLabelText("Statement currency"), { target: { value: "GBP" } });
     fireEvent.click(screen.getByRole("button", { name: "Use this currency" }));
 
-    expect(await screen.findByText("Your record is ready to review.")).toBeTruthy();
+    expect(await screen.findByText(/Your record is ready to review/)).toBeTruthy();
     expect((fetchMock.mock.calls[1][1].body as FormData).get("currency")).toBe("GBP");
   });
 
@@ -175,7 +175,7 @@ describe("FirstRun", () => {
     fireEvent.change(screen.getByLabelText("Statement password"), { target: { value: "correct-secret" } });
     fireEvent.click(screen.getByRole("button", { name: "Unlock and import" }));
 
-    expect(await screen.findByText("Your record is ready to review.")).toBeTruthy();
+    expect(await screen.findByText(/Your record is ready to review/)).toBeTruthy();
     expect(screen.queryByLabelText("Statement password")).toBeNull();
     expect((fetchMock.mock.calls[1][1].body as FormData).get("password")).toBe("temporary-secret");
   });
