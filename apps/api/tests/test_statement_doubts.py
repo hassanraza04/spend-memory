@@ -443,6 +443,14 @@ def test_a_us_dollar_heading_is_an_amount() -> None:
         ("Habib Bank Pakistan\nTransactions in USD incur a 3% fee", None),
         ("IBAN AE070331234567890123456\nPurchases in USD are converted", None),
         ("Current account AED\nSend money to Pakistan", "AED"),
+        ("IBAN AE070331234567890123456\nForeign Currency USD/EUR/GBP accounts", None),
+        ("All amounts in AED\nMulti currency USD GBP card", None),
+        ("IBAN AE070331234567890123456\nForeign currency (USD) cash withdrawals cost 4%", None),
+        ("Habib Bank Pakistan\nForeign currency (USD) cash withdrawals cost 4%", None),
+        ("Habib Bank Pakistan\nAmounts in USD shown at mid-market", None),
+        ("Currency: USD\nIBAN AE070331234567890123456", None),
+        ("Foreign currency (USD) cash withdrawals cost 4%", None),
+        ("Currency: AED\nIBAN AE070331234567890123456\nForeign currency: USD", "AED"),
         ("HBL United Arab Emirates", None),
         ("UBL UAE", None),
         ("Sort code 20-00-00\nVisit our branch in Dubai", None),
@@ -499,6 +507,7 @@ def test_a_dated_line_without_an_amount_does_not_vouch_for_a_summary(
         (("Rates effective from 01/07/2027", "01/01/2026 to 31/01/2026"), "2026", False),
         (("Customer since 12/05/2019",), "2019", True),
         (("Transactions from 01/07/2025",), "2025", True),
+        (("From June 2027 your statement will be paperless",), "2027", True),
     ],
 )
 def test_only_a_statement_date_settles_the_year(

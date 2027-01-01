@@ -263,6 +263,8 @@ _OTHER_DATE = re.compile(
     re.IGNORECASE,
 )
 _MONTH_YEAR = re.compile(rf"(?<!\d )(?<!\d)\b{_MONTH}[ ,\-]+(?P<year>20\d{{2}})\b", re.IGNORECASE)
+# "From June 2027 your statement will be paperless" does not date the statement.
+_FROM_DATE = re.compile(rf"\bfrom\W+(?:\d|{_MONTH}\b)", re.IGNORECASE)
 _SAME_STATEMENT = timedelta(days=60)
 
 
@@ -321,6 +323,8 @@ class DateReader:
             above = line
             if not found:
                 continue
+            if len(found) == 1 and _FROM_DATE.search(line):
+                names_statement = False
             if (is_range or names_statement) and not _OTHER_DATE.search(line):
                 periods.append(max(found))
             else:
@@ -395,7 +399,7 @@ _ISO_CODES = "|".join(sorted(CURRENCIES))
 # "Amounts in USD are converted" is a sentence about other currencies, not a label.
 _LABELLED = re.compile(
     rf"\bAMOUNTS?(?: ARE| IS)?(?: IN)?\b[^A-Z0-9\n]{{0,6}}({_ISO_CODES})\b"
-    r"(?!\s+(?:ARE|IS|WILL|MAY|CAN|INCUR|CONVERTED|CHARGED|SUBJECT|TRANSACTIONS?|PURCHASES?)\b)"
+    r"(?!\s+[A-Z]{2})"
 )
 _LABELLED_BEFORE = re.compile(rf"\b({_ISO_CODES})\b\s*(?:ACCOUNT|CURRENCY)\b")
 _LABELLED_AFTER = re.compile(rf"\bACCOUNT\b[^A-Z\n]{{0,30}}({_ISO_CODES})\b")
@@ -408,6 +412,10 @@ _IBAN = re.compile(r"\b([A-Z]{2})\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?
 _LABELLED_IBAN = re.compile(r"\bIBAN\W*(?:(?:NO|NUMBER)\b\W*)?([A-Z]{2}) ?\d{2}")
 # A heading that names the currency outright, one for each account on a statement.
 _STATED = re.compile(rf"\b(?:CURRENCY|CCY)\b[^A-Z0-9\n]{{0,6}}({_ISO_CODES})\b")
+# Services in other currencies, often advertised on an account that has one.
+_OTHER_CURRENCIES = re.compile(
+    rf"\b(?:FOREIGN|MULTI|OTHER)[ -]?CURRENC(?:Y|IES)\b(?:\W*\b(?:{_ISO_CODES})\b)*"
+)
 _BRACKETED = re.compile(rf"[(\[]\s*({_ISO_CODES})\s*[)\]]")
 _ROW_AMOUNT = re.compile(r"\d[.,]\d{2,3}\b")
 
@@ -437,7 +445,7 @@ def is_currency_unit(text: str) -> bool:
 def stated_currencies(text: str, table_lines: Collection[str] = ()) -> set[str]:
     """Every currency named by a heading outside the rows."""
     lines = (line for line in text.splitlines() if line not in table_lines)
-    return set(_STATED.findall("\n".join(lines).upper()))
+    return set(_STATED.findall(_OTHER_CURRENCIES.sub(" ", "\n".join(lines).upper())))
 
 
 def find_currency(
@@ -455,13 +463,10 @@ def find_currency(
         is_row = line in table_lines or _ROW_AMOUNT.search(line)
         (rows if is_row else others).append(line.upper())
     around = "\n".join(others)
-    if stated := stated_currencies(around):
-        return stated.pop() if len(stated) == 1 else None
-
+    plain = [_OTHER_CURRENCIES.sub(" ", line) for line in others if not _ADVERT.search(line)]
     labels = {
         currency
-        for line in others
-        if not _ADVERT.search(line)
+        for line in plain
         for pattern in (_LABELLED, _LABELLED_BEFORE, _LABELLED_AFTER, _BRACKETED)
         for currency in pattern.findall(line)
     }
@@ -471,14 +476,18 @@ def find_currency(
         for country in pattern.findall(around)
         if (currency := _IBAN_CURRENCY.get(country))
     }
+    if stated := stated_currencies(around):
+        stated |= labels | ibans | _codes(plain)
+        return stated.pop() if len(stated) == 1 else None
+
     # A scanned border or smudge can read as "aed", but rarely in capitals.
     printed = text if scanned else around
-    codes = {
-        code
+    mentioned = _codes(line for line in printed.splitlines() if line.upper() in others)
+    codes = _codes(
+        _OTHER_CURRENCIES.sub(" ", line)
         for line in printed.splitlines()
         if line.upper() in others
-        for code in re.findall(rf"\b({_ISO_CODES})\b", line)
-    } - {"TRY", "RON"}
+    )
     if re.search(r"\(DHS?\.?\)", around):
         codes.add("AED")
     hints = {currency for pattern, currency in _COUNTRY_HINTS if re.search(pattern, around)}
@@ -487,18 +496,23 @@ def find_currency(
     in_rows -= {"$"}
     symbols = {currency for symbol, currency in _SYMBOLS.items() if symbol in around}
     for named, must_agree in (
-        (labels, ibans | codes | in_rows),
-        (ibans, codes | in_rows),
-        (codes | in_rows, hints),
-        (hints, symbols),
+        (labels, ibans | mentioned | in_rows),
+        (ibans, mentioned | in_rows),
+        (codes | in_rows, mentioned | hints),
+        (hints, mentioned | symbols),
         # In a scan, a lone symbol is as likely to be a misread letter.
-        (set() if scanned else symbols, set()),
+        (set() if scanned else symbols, mentioned),
     ):
         if named:
             candidates = named | must_agree
             currency = candidates.pop() if len(candidates) == 1 else None
             return None if has_dollar_signs and currency not in _DOLLARS else currency
     return None
+
+
+def _codes(lines: Iterable[str]) -> set[str]:
+    """Currency codes, apart from those that are also English words or names."""
+    return set(re.findall(rf"\b({_ISO_CODES})\b", "\n".join(lines))) - {"TRY", "RON"}
 
 
 def _repeated_currencies(rows: Collection[str]) -> set[str]:
