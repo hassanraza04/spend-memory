@@ -6,6 +6,7 @@ services:
     environment:
       DUCKDB_PATH: /data/spend-memory.duckdb
       SPEND_MEMORY_DATA_DIRECTORY: /data/documents
+      SPEND_MEMORY_ALLOWED_HOST: api
     ports:
       - "127.0.0.1:8000:8000"
     volumes:

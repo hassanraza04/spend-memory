@@ -1,7 +1,7 @@
 from asyncio import Lock
 from os import environ
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 import uvicorn
 from fastapi import FastAPI
@@ -21,6 +21,7 @@ from starlette.exceptions import HTTPException
 LOCAL_API_HOST = "127.0.0.1"
 LOCAL_API_PORT = 8000
 LOCAL_WEB_ORIGINS = {"http://127.0.0.1:3000", "http://localhost:3000"}
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
 def configured_web_origins() -> set[str]:
@@ -29,9 +30,21 @@ def configured_web_origins() -> set[str]:
         return LOCAL_WEB_ORIGINS
 
     parsed = urlparse(configured)
-    if parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
+    if parsed.scheme != "http" or parsed.hostname not in LOCAL_HOSTS:
         raise ValueError("SPEND_MEMORY_ALLOWED_WEB_ORIGIN must be a local web origin")
     return {*LOCAL_WEB_ORIGINS, configured}
+
+
+def configured_hosts() -> set[str]:
+    configured = environ.get("SPEND_MEMORY_ALLOWED_HOST")
+    return LOCAL_HOSTS if configured is None else {*LOCAL_HOSTS, configured.lower()}
+
+
+def _is_trusted_host(header: str, trusted_hosts: set[str]) -> bool:
+    try:
+        return urlsplit(f"//{header}").hostname in trusted_hosts
+    except ValueError:
+        return False
 
 
 def create_app(
@@ -43,6 +56,7 @@ def create_app(
     app.state.settings = LocalSettings(database_path, data_directory, data_directory.parent)
     app.state.database_request_lock = Lock()
     trusted_web_origins = allowed_web_origins or LOCAL_WEB_ORIGINS
+    trusted_hosts = configured_hosts()
 
     @app.middleware("http")
     async def serialize_local_database_access(request, call_next):
@@ -61,6 +75,25 @@ def create_app(
                 content={
                     "error": {
                         "code": "cross_origin_request",
+                        "message": "This local request is not allowed.",
+                        "details": [],
+                    }
+                },
+            )
+        return await call_next(request)
+
+    @app.middleware("http")
+    async def reject_untrusted_hosts(request, call_next):
+        # The web app proxies here and keeps the browser's host in X-Forwarded-Host.
+        hosts = [request.headers.get("host", "")]
+        if (forwarded_host := request.headers.get("x-forwarded-host")) is not None:
+            hosts.append(forwarded_host)
+        if not all(_is_trusted_host(host, trusted_hosts) for host in hosts):
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "error": {
+                        "code": "untrusted_host",
                         "message": "This local request is not allowed.",
                         "details": [],
                     }

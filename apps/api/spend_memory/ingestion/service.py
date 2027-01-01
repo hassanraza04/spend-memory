@@ -51,16 +51,19 @@ class IngestionService:
             )
             if existing is not None:
                 return existing
-        parser = self.parser_registry.select_isolated(
-            document,
-            filename,
-            password=password,
-            timeout_seconds=self.repository.limits.parser_timeout_seconds,
-            max_parsed_transactions=self.repository.limits.max_parsed_transactions,
-            worker_cpu_limit_seconds=self.repository.limits.parser_cpu_limit_seconds,
-            worker_address_space_bytes=self.repository.limits.parser_address_space_bytes,
-            worker_max_open_files=self.repository.limits.parser_max_open_files,
-        )
+        try:
+            parser = self.parser_registry.select_isolated(
+                document,
+                filename,
+                password=password,
+                timeout_seconds=self.repository.limits.parser_timeout_seconds,
+                max_parsed_transactions=self.repository.limits.max_parsed_transactions,
+                worker_cpu_limit_seconds=self.repository.limits.parser_cpu_limit_seconds,
+                worker_address_space_bytes=self.repository.limits.parser_address_space_bytes,
+                worker_max_open_files=self.repository.limits.parser_max_open_files,
+            )
+        except StatementParserError as error:
+            raise ImportRepositoryError(error.code.value) from None
         try:
             if (
                 parser_id is not None

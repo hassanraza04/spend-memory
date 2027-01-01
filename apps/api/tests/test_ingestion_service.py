@@ -532,7 +532,7 @@ def test_ingress_kills_a_blocked_detector_at_the_parser_deadline(
         process_id_path,
     )
 
-    assert error_type == "statement_parser_error"
+    assert error_type == "import_repository_error"
     assert error_code == ParserErrorCode.TIME_LIMIT.value
     assert time.monotonic() - started_at < 5
     _assert_process_is_gone(process_id_path)
@@ -596,14 +596,14 @@ def test_ingress_returns_a_safe_error_for_a_detector_memory_limit_breach(
 ) -> None:
     service = _service(tmp_path, _MemoryExhaustedDetector())
 
-    with pytest.raises(StatementParserError) as caught:
+    with pytest.raises(ImportRepositoryError) as caught:
         service.import_document(
             document=b"valid text",
             filename="statement.csv",
             declared_mime_type="text/csv",
         )
 
-    assert caught.value.code is ParserErrorCode.RESOURCE_LIMIT
+    assert caught.value.code == "resource_limit"
     assert str(caught.value) == "resource_limit"
 
 
@@ -702,14 +702,14 @@ def test_ingress_maps_a_crashed_detector_to_a_safe_malformed_error(
 ) -> None:
     service = _service(tmp_path, _CrashingDetector())
 
-    with pytest.raises(StatementParserError) as caught:
+    with pytest.raises(ImportRepositoryError) as caught:
         service.import_document(
             document=b"valid text",
             filename="statement.csv",
             declared_mime_type="text/csv",
         )
 
-    assert caught.value.code is ParserErrorCode.MALFORMED
+    assert caught.value.code == "malformed"
     assert str(caught.value) == "malformed"
     assert caught.value.__cause__ is None
 

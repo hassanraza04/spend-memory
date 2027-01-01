@@ -21,6 +21,7 @@ _IMPORT_ERRORS = {
     "unsupported_mime_type": (422, "This file type is not supported."),
     "mime_type_mismatch": (422, "The file type does not match its contents."),
     "unsupported_document": (422, "This document is not supported."),
+    "unsupported": (422, "This statement layout is not supported yet."),
     "import_not_found": (404, "The import was not found."),
     "storage_failed": (409, "The stored document is not available."),
     "password_required": (422, "This PDF is password-protected. Enter its password to continue."),
