@@ -16,6 +16,7 @@ with evidence as (
       when checks.balance_check_status = 'fail' then 'balance_mismatch'
       when reconciliation.has_failed_balance_check then 'statement_balance_mismatch'
       when reconciliation.reconciliation_status = 'unreconciled' then 'statement_total_mismatch'
+      when transactions.extraction_confidence <= 0.5 then 'uncertain_reading'
       when not transactions.has_account_identity then 'missing_account'
       when reconciliation.reconciliation_status = 'reconciled' then null
       when reconciliation.transaction_count = 1 then 'single_transaction'

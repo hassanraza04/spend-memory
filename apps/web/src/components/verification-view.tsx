@@ -17,6 +17,7 @@ const reasonText: Record<HeldReason, string> = {
   balance_mismatch: "The amount does not match the printed balance.",
   statement_balance_mismatch: "Another entry in this statement does not match its printed balance.",
   statement_total_mismatch: "The entries do not add up to the expected statement total.",
+  uncertain_reading: "Part of this entry was hard to read. Check it against the statement.",
   missing_account: "No account number was found on the statement.",
   single_transaction: "It is the only entry, so there is no earlier balance to check it against.",
   no_running_balance: "The statement has no running balance to check it against.",

@@ -59,7 +59,7 @@ export type Transaction = {
   };
 };
 
-export type HeldReason = "invalid_date" | "missing_description" | "unsupported_currency" | "invalid_amount" | "balance_mismatch" | "statement_balance_mismatch" | "statement_total_mismatch" | "missing_account" | "single_transaction" | "no_running_balance";
+export type HeldReason = "invalid_date" | "missing_description" | "unsupported_currency" | "invalid_amount" | "balance_mismatch" | "statement_balance_mismatch" | "statement_total_mismatch" | "uncertain_reading" | "missing_account" | "single_transaction" | "no_running_balance";
 export type HeldStatement = { import_run_id: string; document: string; transaction_count: number; acceptable_count: number; reasons: { reason: HeldReason; transaction_count: number }[] };
 export type HeldTransaction = {
   transaction_id: string;

@@ -19,6 +19,7 @@ def _row(
     account: str | None = "ACCOUNT-1",
     reference: str | None = None,
     currency: str = "AED",
+    confidence: float = 1.0,
 ) -> ParsedRawTransaction:
     return ParsedRawTransaction(
         date_text=date,
@@ -33,6 +34,7 @@ def _row(
         raw_account_identity=account,
         raw_account_reference=reference,
         raw_balance_text=balance,
+        extraction_confidence=confidence,
     )
 
 
@@ -95,6 +97,10 @@ _STATEMENTS = {
             ("2026-01-04", -500, "960.00"),
         ]
     ),
+    "doubtful": [
+        _row(index, *row, confidence=0.5 if index == 2 else 0.9)
+        for index, row in enumerate(_OLDEST_FIRST, start=1)
+    ],
     "unreadable": _statement([("2026-01-01", None, None), ("not a date", -100, None)]),
 }
 
@@ -190,6 +196,14 @@ def test_unproven_rows_wait_for_review_with_a_reason(outcomes, name: str, reason
     assert outcomes["rows"][name] == [("unverified", reason, True) for reason in reasons]
     assert outcomes["queue"][name] == len(reasons)
     assert name not in outcomes["trusted"]
+
+
+def test_only_the_doubtful_row_waits_when_the_balances_agree(outcomes) -> None:
+    assert outcomes["rows"]["doubtful"] == [
+        ("verified", None, True),
+        ("unverified", "uncertain_reading", True),
+        ("verified", None, True),
+    ]
 
 
 def test_unreadable_rows_are_listed_but_cannot_be_accepted(outcomes) -> None:
