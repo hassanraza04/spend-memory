@@ -5,9 +5,11 @@ import { useRef, useState } from "react";
 import { ApiClient, ApiClientError } from "../lib/api";
 import { ParserDebug, parserDebugFor } from "./parser-debug";
 
-type ImportState = "empty" | "loading" | "unsupported" | "password-required" | "invalid-password" | "partial" | "failed" | "ready" | "demo-loading" | "demo-ready" | "demo-blocked" | "demo-failed" | "clearing-demo" | "clear-failed";
+type ImportState = "empty" | "loading" | "unsupported" | "password-required" | "invalid-password" | "currency-required" | "partial" | "failed" | "ready" | "demo-loading" | "demo-ready" | "demo-blocked" | "demo-failed" | "clearing-demo" | "clear-failed";
 
 const api = new ApiClient();
+const currencies = ["AED", "AUD", "BDT", "BHD", "CAD", "CHF", "EGP", "EUR", "GBP", "HKD", "INR", "JOD", "JPY", "KWD", "LKR", "MYR", "NZD", "OMR", "PKR", "QAR", "SAR", "SGD", "TRY", "USD", "ZAR"];
+const defaultFailure = "We could not import that statement. Try another supported file.";
 const demoWorkspaceKey = "spend-memory-demo-workspace";
 
 function supported(file: File): boolean {
@@ -38,21 +40,28 @@ export function FirstRun({ onReady, onDemoReady, ready = true }: Readonly<{ onRe
   ));
   const [selectedFile, setSelectedFile] = useState<File>();
   const [password, setPassword] = useState("");
+  const [currency, setCurrency] = useState("");
+  const [failure, setFailure] = useState(defaultFailure);
   const [debugRows, setDebugRows] = useState<{ description: string; sourceRow: number }[]>([]);
   const demoIsActive = ["demo-ready", "clearing-demo", "clear-failed"].includes(importState);
 
-  async function importFile(file: File, secret?: string) {
+  async function importFile(file: File, secret?: string, chosenCurrency?: string) {
     if (!supported(file)) {
       setImportState("unsupported");
       return;
     }
     setImportState("loading");
     try {
-      const result = await api.importStatement(file, secret);
+      const result = await api.importStatement(file, secret, chosenCurrency);
       setPassword("");
       setImportState(result.transaction_count === 0 ? "partial" : "ready");
       if (result.transaction_count > 0) onReady?.();
     } catch (error) {
+      if (error instanceof ApiClientError && error.code === "currency_not_found") {
+        // Keep the password, because the same file is about to be sent again.
+        setImportState("currency-required");
+        return;
+      }
       setPassword("");
       if (error instanceof ApiClientError && error.code === "password_required") {
         setImportState("password-required");
@@ -62,6 +71,7 @@ export function FirstRun({ onReady, onDemoReady, ready = true }: Readonly<{ onRe
         setImportState("invalid-password");
         return;
       }
+      setFailure(error instanceof ApiClientError && error.code !== "request_failed" ? error.message : defaultFailure);
       setImportState("failed");
     }
   }
@@ -73,6 +83,8 @@ export function FirstRun({ onReady, onDemoReady, ready = true }: Readonly<{ onRe
     }
     setSelectedFile(file);
     setPassword("");
+    setCurrency("");
+    setImportState("empty");
     setDebugRows(await parserDebugFor(file));
   }
 
@@ -135,7 +147,7 @@ export function FirstRun({ onReady, onDemoReady, ready = true }: Readonly<{ onRe
               />
               {selectedFile && <>
                 <ParserDebug rows={debugRows} />
-                {importState === "password-required" || importState === "invalid-password" ? <div className="password-import"><label>Statement password<input aria-label="Statement password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} /></label><button className="button primary" type="button" onClick={() => void importFile(selectedFile, password)} disabled={!password}>Unlock and import</button></div> : <button className="button primary" type="button" onClick={() => void importFile(selectedFile)}>
+                {importState === "password-required" || importState === "invalid-password" ? <div className="password-import"><label>Statement password<input aria-label="Statement password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} /></label><button className="button primary" type="button" onClick={() => void importFile(selectedFile, password)} disabled={!password}>Unlock and import</button></div> : importState === "currency-required" ? <div className="password-import"><label>Statement currency<select aria-label="Statement currency" value={currency} onChange={(event) => setCurrency(event.target.value)}><option value="">Choose</option>{currencies.map((code) => <option key={code}>{code}</option>)}</select></label><button className="button primary" type="button" onClick={() => void importFile(selectedFile, password || undefined, currency)} disabled={!currency}>Use this currency</button></div> : <button className="button primary" type="button" onClick={() => void importFile(selectedFile)}>
                   Import selected statement
                 </button>}
               </>}
@@ -158,7 +170,8 @@ export function FirstRun({ onReady, onDemoReady, ready = true }: Readonly<{ onRe
         {importState === "password-required" && "This PDF is password-protected. Enter its password to continue."}
         {importState === "invalid-password" && "That PDF password is incorrect. Try again."}
         {importState === "partial" && "The statement was read, but no transactions could be reconciled."}
-        {importState === "failed" && "We could not import that statement. Try another supported file."}
+        {importState === "failed" && failure}
+        {importState === "currency-required" && "This statement does not say which currency it uses. Choose it to continue."}
         {importState === "ready" && "Your record is ready to review."}
         {importState === "demo-loading" && "Preparing the synthetic demo."}
         {importState === "demo-ready" && "Synthetic demo data is ready. Clear it before importing personal data."}
