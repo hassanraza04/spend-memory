@@ -22,7 +22,7 @@ from spend_memory.ingestion.statement import (
 )
 from spend_memory.ingestion.values import (
     clean_scanned_date,
-    currency_from_token,
+    is_currency_unit,
     is_month,
     looks_like_date,
     parse_amount,
@@ -79,6 +79,7 @@ class _Header:
     coverage: float = 1.0
     named_words: int = 0
     dates_aligned: bool = False
+    has_rival_amounts: bool = False
 
     @property
     def useful(self) -> int:
@@ -107,6 +108,7 @@ class _ReadLine:
     cells: dict[str, str] = field(default_factory=dict)
     left: float = 0.0
     has_unread_date: bool = False
+    has_second_amount: bool = False
 
 
 @dataclass(frozen=True)
@@ -289,6 +291,8 @@ def _header_from(lines: Sequence[Line], first_line: int) -> _Header | None:
     words = [word for line in lines for word in line.words]
     if len(words) > 30:
         return None
+    if len(lines) > 1 and any(_has_values(line) for line in lines):
+        return None  # A first row can describe itself in the same words as a heading.
     height = _text_height(words)
     if len(lines) > 1 and any(
         below.middle - above.middle > 2.2 * height
@@ -301,11 +305,12 @@ def _header_from(lines: Sequence[Line], first_line: int) -> _Header | None:
         found, named = _names_in_stack(lines, height)
     if named * 10 < len(words) * 6:
         return None
+    found = _settle_meanings(found)
     roles = Counter(column.role for column in found)
     has_date = roles[columns.DATE] or roles[columns.VALUE_DATE]
     has_money = any(
         roles[role]
-        for role in (columns.DEBIT, columns.CREDIT, columns.AMOUNT, columns.PAYMENTS)
+        for role in (columns.DEBIT, columns.CREDIT, columns.AMOUNT)
     )
     if not has_date or not has_money or len(found) - roles[columns.UNKNOWN] < 3:
         return None
@@ -315,6 +320,13 @@ def _header_from(lines: Sequence[Line], first_line: int) -> _Header | None:
         first_line + len(lines) - 1,
         named / len(words),
         named,
+        has_rival_amounts=roles[columns.AMOUNT] > 1,
+    )
+
+
+def _has_values(line: Line) -> bool:
+    return any(re.search(r"\d\D?\d\D?\d", word.text) for word in line.words) or any(
+        token.kind == "date" for token in _tokens(line.words)
     )
 
 
@@ -338,7 +350,7 @@ def _names_in_line(words: Sequence[Word], height: float) -> tuple[list[Column], 
                 break
         else:
             # Units like "(AED)" belong to the name on their left.
-            if found and currency_from_token(words[index].text):
+            if found and is_currency_unit(words[index].text):
                 named += 1
             else:
                 found.append(Column(columns.UNKNOWN, words[index].x0, words[index].x1))
@@ -352,7 +364,9 @@ def _names_in_stack(lines: Sequence[Line], height: float) -> tuple[list[Column],
     for line in lines:
         pieces: list[list[Word]] = []
         for word in line.words:
-            if pieces and word.x0 - pieces[-1][-1].x1 <= 0.7 * height:
+            # Apart, "Paid" and "in" would each name a column, and the wrong one.
+            is_pair = columns.is_split_name(pieces[-1][-1].text, word.text) if pieces else False
+            if pieces and word.x0 - pieces[-1][-1].x1 <= (1.5 if is_pair else 0.7) * height:
                 pieces[-1].append(word)
             else:
                 pieces.append([word])
@@ -400,12 +414,13 @@ def _split_names(words: list[Word]) -> list[list[Word]]:
     return [words]
 
 
+def _settle_meanings(found: list[Column]) -> list[Column]:
+    roles = columns.settle_roles([column.role for column in found])
+    return [replace(column, role=role) for role, column in zip(roles, found, strict=True)]
+
+
 def _settle_duplicates(found: list[Column]) -> list[Column]:
     """Keep one column per role so that every cell has a single meaning."""
-    roles = columns.settle_payments([column.role for column in found])
-    found = [
-        Column(role, column.x0, column.x1) for role, column in zip(roles, found, strict=True)
-    ]
     settled: list[Column] = []
     seen: set[str] = set()
     roles = {column.role for column in found}
@@ -587,7 +602,7 @@ def _read_named(lines: Sequence[Line], header: _Header, page: Page) -> list[Tabl
         left_edge,
         height,
     )
-    best: tuple[tuple[int, float], list[TableRow]] | None = None
+    best: tuple[tuple[int, float], list[TableRow], _Placement] | None = None
     for cost, placement in _placements(bands, numeric):
         rows = _assemble(
             [
@@ -602,8 +617,13 @@ def _read_named(lines: Sequence[Line], header: _Header, page: Page) -> list[Tabl
         )
         score = (agreeing, -cost)
         if best is None or score > best[0]:
-            best = (score, rows)
+            best = (score, rows, placement)
     rows = [] if best is None else best[1]
+    if header.has_rival_amounts or best is not None and _is_side_unclear(
+        rows, best[2], header
+    ):
+        for row in rows:
+            row.is_doubtful = True
     if page.scanned:
         # A scan can lose a date or number, so keep the row and let it be reported.
         undated = [row for row in rows if row.date_is_carried]
@@ -612,6 +632,19 @@ def _read_named(lines: Sequence[Line], header: _Header, page: Page) -> list[Tabl
                 row.date = ""
         return rows
     return [row for row in rows if row.debit_or_credit() or row.balance]
+
+
+def _is_side_unclear(rows: Sequence[TableRow], placement: _Placement, header: _Header) -> bool:
+    """Numbers in only one of two columns, printed under neither name, may be in either."""
+    if header.of(columns.BALANCE) or not (header.of(columns.DEBIT) and header.of(columns.CREDIT)):
+        return False
+    if any(row.debit for row in rows) == any(row.credit for row in rows):
+        return False
+    return not any(
+        x0 < column.x1 and x1 > column.x0
+        for x0, x1, role in placement
+        for column in header.of(role)
+    )
 
 
 def _number_bands(
@@ -729,6 +762,7 @@ def _place(
     left = None
     used = [token for token in tokens if token is row_date]
     last_role = None
+    has_second_amount = False
     for token in tokens:
         if token is row_date:
             cells[columns.DATE] = [token.text]
@@ -741,7 +775,7 @@ def _place(
                 (role for x0, x1, role in placement if token.x0 < x1 and token.x1 > x0), None
             )
             if role in cells:
-                role = None
+                role, has_second_amount = None, True
         elif last_role and re.fullmatch(r"(?:CR|DR)\.?", token.text, re.IGNORECASE):
             cells[last_role].append(token.text)
             continue
@@ -753,6 +787,11 @@ def _place(
         if role == columns.DESCRIPTION and left is None:
             left = token.x0
         cells.setdefault(role, []).append(token.text)
+    if row_date is not None and not any(role in cells for role in _AMOUNTS):
+        for token in tokens:
+            if role := _unread_amount_role(token, header, placement):
+                cells[role] = [token.text]
+                break
     confidence = min((token.confidence for token in used), default=1.0)
     return _ReadLine(
         middle=line.middle,
@@ -760,12 +799,33 @@ def _place(
         confidence=confidence if page.scanned else 1.0,
         cells={role: " ".join(texts) for role, texts in cells.items()},
         left=line.words[0].x0 if left is None else left,
+        has_second_amount=has_second_amount,
         has_unread_date=row_date is None
         and any(
             re.search(r"\d", token.text) and token.x0 < column.x1 and token.x1 > column.x0
             for token in tokens
             for column in header.of(columns.DATE)
         ),
+    )
+
+
+_AMOUNTS = (columns.DEBIT, columns.CREDIT, columns.AMOUNT)
+
+
+def _unread_amount_role(token: _Token, header: _Header, placement: _Placement) -> str | None:
+    """The amount column holding text that has digits but is not clearly a number."""
+    if token.kind != "text" or not re.search(r"\d", token.text):
+        return None
+    if _text_role(token, header) != columns.DESCRIPTION:
+        return None
+    spans = [*placement, *((column.x0, column.x1, column.role) for column in header.columns)]
+    return next(
+        (
+            role
+            for x0, x1, role in spans
+            if role in _AMOUNTS and token.x0 < x1 and token.x1 > x0
+        ),
+        None,
     )
 
 
@@ -829,6 +889,11 @@ def _assemble(lines: Sequence[_ReadLine], page_number: int, height: float) -> li
             anchors.append((index, row))
     _attach_wrapped_text(lines, anchors, height)
     rows = [row for _, row in anchors]
+    for row in reversed(rows):
+        if not row.date_is_carried:
+            break
+        # Nothing dated follows, so this may be a summary printed below the table.
+        row.is_doubtful |= not (row.kind or row.has_value_date)
     for number, row in enumerate(rows, start=1):
         row.row = number
     return rows
@@ -848,6 +913,8 @@ def _row(line: _ReadLine, page_number: int) -> TableRow:
         page=page_number,
         source_text=line.text,
         confidence=line.confidence,
+        is_doubtful=line.has_second_amount,
+        has_value_date=columns.VALUE_DATE in cells,
     )
 
 

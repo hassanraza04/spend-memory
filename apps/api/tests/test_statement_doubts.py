@@ -1,0 +1,318 @@
+"""Ordinary statements that could be read wrongly without anyone noticing."""
+
+from __future__ import annotations
+
+import fitz
+import pytest
+from spend_memory.ingestion.parsers.bank_csv import BankCsvParser
+from spend_memory.ingestion.parsers.statement_pdf import StatementTablePdfParser
+from spend_memory.ingestion.registry import ParserErrorCode, StatementParserError
+from spend_memory.ingestion.statement import TableRow, build_transactions
+from spend_memory.ingestion.values import find_currency
+
+ABOVE = ("Account Number: 111222333", "Currency: AED", "")
+NAMES = ("Date", "Description", "Debit", "Credit")
+ROWS = (
+    ("13/01/2026", "GROCER", "10.00", ""),
+    ("14/01/2026", "SALARY", "", "50.00"),
+    ("15/01/2026", "FUEL", "12.00", ""),
+    ("16/01/2026", "RENT", "40.00", ""),
+)
+WITH_BALANCE = tuple(
+    (*row, balance) for row, balance in zip(ROWS, ("90.00", "140.00", "128.00", "88.00"), strict=True)
+)
+
+Line = str | tuple[str, ...]
+
+
+def _pdf(*lines: Line, places: tuple[int, ...] = (40, 110, 300, 390, 480)) -> bytes:
+    document = fitz.open()
+    page = document.new_page()
+    for number, line in enumerate(lines):
+        cells = (line,) if isinstance(line, str) else line
+        for x, cell in zip(places, cells, strict=False):
+            page.insert_text((x, 50 + 18 * number), cell, fontsize=9)
+    return document.tobytes()
+
+
+def _read(document: bytes, currency: str | None = None) -> list[tuple[str, str | None, str | None, bool]]:
+    """Each row's description, date, amount, and whether it is held for review."""
+    rows = StatementTablePdfParser(currency=currency).parse(document)
+    return [
+        (
+            row.description_text,
+            row.normalized_date_text,
+            row.normalized_amount_text,
+            row.extraction_confidence <= 0.5,
+        )
+        for row in rows
+    ]
+
+
+def _csv(text: str, currency: str | None = None) -> list[tuple[str | None, str | None, bool]]:
+    return [
+        (row.normalized_amount_text, row.currency_text, row.extraction_confidence <= 0.5)
+        for row in BankCsvParser(currency=currency).parse(text.encode())
+    ]
+
+
+def _refusal(parse: object, document: bytes) -> ParserErrorCode:
+    with pytest.raises(StatementParserError) as error:
+        parse.parse(document)  # type: ignore[attr-defined]
+    return error.value.code
+
+
+SURE = [
+    ("GROCER", "2026-01-13", "-1000", False),
+    ("SALARY", "2026-01-14", "5000", False),
+    ("FUEL", "2026-01-15", "-1200", False),
+    ("RENT", "2026-01-16", "-4000", False),
+]
+
+
+@pytest.mark.parametrize("description", ["PAYMENT", "CARD PAYMENT", "FEE", "VAT", "Transaction Fee"])
+def test_a_first_row_worded_like_a_heading_is_kept(description: str) -> None:
+    first = ("12/01/2026", description, "10.00", "")
+
+    assert _read(_pdf(*ABOVE, NAMES, first, *ROWS)) == [
+        (description, "2026-01-12", "-1000", False),
+        *SURE,
+    ]
+
+
+def test_a_label_line_just_above_the_headings_is_not_a_heading() -> None:
+    label = "Account Currency: AED  Account Number: 1234567890"
+
+    assert _read(_pdf("Bank", label, NAMES, *ROWS)) == SURE
+
+
+@pytest.mark.parametrize("amount", ["10.00*", "1O.00", "12.3456", "10,00.00"])
+def test_a_row_with_an_unreadable_amount_is_kept(amount: str) -> None:
+    rows = _read(_pdf(*ABOVE, NAMES, *ROWS, ("17/01/2026", "REPAIR", amount, "")))
+
+    assert rows[:4] == SURE
+    assert rows[4][1:] == ("2026-01-17", None, True)
+
+
+def test_a_last_row_with_an_unreadable_amount_is_not_a_closing_balance() -> None:
+    last = ("17/01/2026", "REPAIR", "60.00*", "", "28.00")
+    rows = _read(_pdf(*ABOVE, (*NAMES, "Balance"), *WITH_BALANCE, last))
+
+    assert rows[:4] == SURE
+    assert rows[4][1:] == ("2026-01-17", None, True)
+
+
+def test_rupee_amounts_can_end_with_a_dash_mark() -> None:
+    rows = _read(_pdf(*ABOVE, NAMES, *ROWS, ("17/01/2026", "REPAIR", "PKR 1,00,000.00/-", "")))
+
+    assert rows[4] == ("REPAIR", "2026-01-17", "-10000000", False)
+
+
+@pytest.mark.parametrize("has_balance", [True, False])
+def test_a_summary_below_the_table_is_held(has_balance: bool) -> None:
+    names = (*NAMES, "Balance") if has_balance else NAMES
+    rows = WITH_BALANCE if has_balance else ROWS
+    read = _read(_pdf(*ABOVE, names, *rows, ("", "Credit limit", "45,000.00")))
+
+    assert read[:4] == SURE
+    assert all(is_held for *_, is_held in read[4:])
+
+
+def test_rows_under_a_date_printed_once_a_day_are_trusted() -> None:
+    rows = (ROWS[0], ("", "BOOKS", "5.00", ""), *ROWS[1:])
+
+    assert _read(_pdf(*ABOVE, NAMES, *rows)) == [
+        SURE[0],
+        ("BOOKS", "2026-01-13", "-500", False),
+        *SURE[1:],
+    ]
+
+
+YEARLESS = tuple((row[0][:5], *row[1:]) for row in ROWS)
+
+
+@pytest.mark.parametrize(
+    "other", ["Profit rates valid until 31/12/2027", "Card expiry 31/12/2028", "Printed 05/06/2027"]
+)
+def test_the_year_comes_from_the_statement_period(other: str) -> None:
+    period = "Statement period 01/01/2026 to 31/01/2026"
+
+    assert _read(_pdf(*ABOVE[:2], period, "", NAMES, *YEARLESS, "", other)) == SURE
+
+
+def test_rows_are_held_when_the_printed_dates_leave_the_year_open() -> None:
+    rows = _read(_pdf(*ABOVE, "Opened 01/02/2024", "Printed 31/01/2026", "", NAMES, *YEARLESS))
+
+    assert all(is_held for *_, is_held in rows)
+
+
+SIGNED = (
+    ("13/01/2026", "SALARY", "5,000.00"),
+    ("14/01/2026", "CREDIT CARD PAYMENT", "-1,000.00"),
+    ("15/01/2026", "GROCER", "-200.00"),
+)
+
+
+@pytest.mark.parametrize("below", ["", "Apply for our new credit card today"])
+def test_an_account_that_mentions_a_credit_card_keeps_its_signs(below: str) -> None:
+    rows = _read(_pdf(*ABOVE, ("Date", "Description", "Amount"), *SIGNED, "", below))
+
+    assert [row[2:] for row in rows] == [("500000", False), ("-100000", False), ("-20000", False)]
+
+
+def test_a_card_heading_above_an_income_row_holds_the_signs() -> None:
+    rows = _read(_pdf("Credit Card Statement", *ABOVE, ("Date", "Description", "Amount"), *SIGNED))
+
+    assert all(is_held for *_, is_held in rows)
+
+
+@pytest.mark.parametrize("payment", ["AMEX PAYMENT THANK YOU", "REVERSAL OF CHEQUE DEPOSIT"])
+def test_a_csv_description_does_not_turn_an_account_into_a_card(payment: str) -> None:
+    text = f"Date,Description,Amount (USD)\n2026-01-13,SALARY,5000\n2026-01-14,{payment},-500\n2026-01-15,GROCER,-20\n"
+
+    assert _csv(text) == [("500000", "USD", False), ("-50000", "USD", False), ("-2000", "USD", False)]
+
+
+@pytest.mark.parametrize("payment", ["AUTOPAY 889", "889"])
+def test_a_csv_with_mostly_positive_spending_is_held(payment: str) -> None:
+    text = f"Date,Description,Amount (USD)\n2026-01-13,GROCER,20\n2026-01-14,{payment},-500\n2026-01-15,FUEL,30\n"
+
+    assert all(is_held for *_, is_held in _csv(text))
+
+
+def test_the_billed_amount_wins_over_the_foreign_one() -> None:
+    text = (
+        "Transaction Date,Description,Transaction Amount,Transaction Currency,Billing Amount (AED)\n"
+        "2026-01-13,AMAZON US,-100.00,USD,-367.50\n"
+    )
+    pdf = _pdf(
+        *ABOVE,
+        ("Date", "Description", "Transaction Amount", "Billing Amount"),
+        ("13/01/2026", "AMAZON US", "-100.00", "-367.50"),
+        places=(40, 110, 300, 420),
+    )
+
+    assert _csv(text) == [("-36750", "AED", False)]
+    assert _read(pdf) == [("AMAZON US", "2026-01-13", "-36750", False)]
+
+
+def test_two_plain_amount_columns_that_differ_are_held() -> None:
+    text = "Date,Description,Amount,Total Amount\n2026-01-13,SHOP,-10.00,-10.50\n2026-01-14,SHOP,-5.00,-5.00\n"
+
+    assert [is_held for *_, is_held in _csv(text, "AED")] == [True, False]
+
+
+def test_a_bare_dollar_sign_names_no_currency() -> None:
+    rows = [tuple(f"${cell}" if "." in cell else cell for cell in row) for row in ROWS]
+    document = _pdf("Maple Bank Toronto Canada", "Your balance is in $", "", NAMES, *rows)
+
+    assert _refusal(StatementTablePdfParser(), document) is ParserErrorCode.CURRENCY_NOT_FOUND
+    assert _read(document, "CAD") == SURE
+
+
+def test_wording_inside_the_rows_does_not_set_the_currency() -> None:
+    lines = ("Habib Bank Pakistan", "Statement date 31/01/2026", "", NAMES)
+    document = _pdf(*lines, ROWS[0], ("", "PURCHASE IN USD"), *ROWS[1:])
+
+    assert {row.currency_text for row in StatementTablePdfParser().parse(document)} == {"PKR"}
+
+
+def test_two_accounts_in_different_currencies_are_never_trusted() -> None:
+    document = _pdf(*ABOVE, NAMES, *ROWS, "", "Savings account - Currency: USD", "", NAMES, *ROWS)
+
+    assert _refusal(StatementTablePdfParser(), document) is ParserErrorCode.CURRENCY_NOT_FOUND
+    assert all(is_held for *_, is_held in _read(document, "AED"))
+
+
+def test_a_lone_symbol_in_a_scan_names_no_currency() -> None:
+    assert find_currency("Statement\nS€TZG", scanned=True) is None
+
+
+def test_three_digits_after_the_decimal_mark_are_not_thousands() -> None:
+    rows = "".join(f"2026-01-{day},SHOP,-10.00\n" for day in range(10, 20))
+    text = f"Date,Description,Amount (AED)\n{rows}2026-01-20,A,-0.500\n2026-01-21,B,-12.345\n"
+
+    assert _csv(text)[-2:] == [("-50", "AED", False), (None, "AED", True)]
+    assert _csv("Date,Description,Amount (AED)\n2026-01-20,A,-12.345\n") == [("-1234500", "AED", True)]
+
+
+def test_csv_rows_with_shifted_cells_are_held() -> None:
+    rows = "2026-01-13,SALARY,,5000.00\n{}2026-01-15,FUEL,20.00,\n2026-01-16,FUEL,20.00,\n"
+    text = "Date,Description,Debit (AED),Credit\n" + rows
+
+    assert [held for *_, held in _csv(text.format("2026-01-14,SHOP, DUBAI,234.56,\n"))] == [
+        False, True, False, False,
+    ]  # fmt: skip
+    assert not any(held for *_, held in _csv(text.format("").replace("\n", ",\n")))
+
+
+def test_a_minus_among_plain_debits_or_in_credits_takes_the_money_back() -> None:
+    text = (
+        "Date,Description,Debit (AED),Credit\n2026-01-13,SALARY,,5000.00\n2026-01-14,SHOP,234.56,\n"
+        "2026-01-15,SHOP REVERSAL,-234.56,\n2026-01-16,CHQ RETURN,,-100.00\n"
+    )
+
+    assert _csv(text) == [
+        ("500000", "AED", False), ("-23456", "AED", False),
+        ("23456", "AED", True), ("-10000", "AED", True),
+    ]  # fmt: skip
+
+
+def test_a_minus_on_every_debit_only_repeats_the_column_name() -> None:
+    text = "Date,Description,Debit (AED),Credit\n2026-01-13,A,-5.00,\n2026-01-14,B,-10.00,\n2026-01-15,C,,9.00\n"
+
+    assert _csv(text) == [("-500", "AED", False), ("-1000", "AED", False), ("900", "AED", False)]
+
+
+def test_a_second_csv_table_uses_its_own_column_order() -> None:
+    text = (
+        "Date,Description,Amount (AED)\n2026-01-13,A,-5.00\n\n"
+        "Date,Description,Balance,Amount (AED)\n2026-01-14,B,100.00,-7.00\n"
+    )
+
+    assert _csv(text) == [("-500", "AED", False), ("-700", "AED", False)]
+
+
+def test_a_payment_that_has_not_posted_is_held_and_a_declined_one_is_skipped() -> None:
+    text = (
+        "Date,Description,Amount (AED),Status\n2026-01-13,A,-5.00,Pending\n"
+        "2026-01-14,B,-9.00,DECLINED BY BANK\n2026-01-15,C,-7.00,Completed\n"
+    )
+
+    assert _csv(text) == [("-500", "AED", True), ("-700", "AED", False)]
+
+
+def test_a_date_far_in_the_future_is_held() -> None:
+    assert _csv("Date,Description,Amount (AED)\n25/12/99,A,-5.00\n") == [("-500", "AED", True)]
+
+
+def test_numbers_under_neither_heading_are_held() -> None:
+    rows = [("13/01/2026", "SHOP", "", "", "10.00"), ("14/01/2026", "RENT", "", "", "20.00")]
+    document = _pdf(*ABOVE, NAMES, *rows, places=(40, 110, 360, 430, 390))
+
+    assert all(is_held for *_, is_held in _read(document))
+
+
+def _scanned(*rows: tuple[str, str, str]) -> list[tuple[str | None, bool]]:
+    table = [
+        TableRow(date=f"{day}/01/2026", description=name, amount=amount, kind=kind)
+        for day, (name, amount, kind) in enumerate(rows, start=13)
+    ]
+    read = build_transactions(table, context="Currency: AED", method="ocr", scanned=True)
+    return [(row.normalized_amount_text, row.extraction_confidence <= 0.5) for row in read]
+
+
+def test_scanned_rows_that_lost_a_sign_are_held() -> None:
+    assert _scanned(("SALARY", "50.00", ""), ("SHOP", "-9.00", ""), ("FUEL", "7.00", "")) == [
+        ("5000", False), ("-900", False), ("700", True),
+    ]  # fmt: skip
+    assert _scanned(("SALARY", "50.00", "CR"), ("SHOP", "9.00", "DR"), ("FUEL", "7.00", "OR")) == [
+        ("5000", False), ("-900", False), ("-700", True),
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize("amount", ["-$70.40", "-07.98"])
+def test_scanned_amounts_with_a_misread_first_digit_are_held(amount: str) -> None:
+    assert [held for _, held in _scanned(("A", "-5.00", ""), ("B", "-6.00", ""), ("C", amount, ""))] == [
+        False, False, True,
+    ]  # fmt: skip
