@@ -16,6 +16,7 @@ from spend_memory.ingestion.registry import ParserErrorCode, StatementParserErro
 
 from evaluations.statement_layouts import (
     KINDS,
+    REGIONAL_LAYOUTS,
     Layout,
     draw_statement,
     layout_of_kind,
@@ -28,6 +29,9 @@ CONDITIONS: dict[str, Callable[[bytes], bytes]] = {
     "clean scan": lambda document: scan(document, dpi=200),
     "tilted scan": lambda document: scan(document, dpi=200, tilt=1.5, blur=0.6),
     "poor scan": lambda document: scan(document, dpi=150, blur=0.7, noise=12, quality=50),
+    "phone photo": lambda document: scan(
+        document, dpi=180, tilt=-2.2, blur=0.8, noise=4, quality=60, shadow=0.5
+    ),
 }
 
 _Row = tuple[str | None, str | None, str | None]
@@ -131,6 +135,11 @@ def _score_seed(job: tuple[int, str, str]) -> Score:
     return score(layout_of_kind(seed, kind), condition, kind)
 
 
+def _score_regional(job: tuple[int, str]) -> Score:
+    number, condition = job
+    return score(REGIONAL_LAYOUTS[number], condition, "regional")
+
+
 def summarise(scores: Sequence[Score]) -> dict[str, dict[str, int]]:
     """Total the scores for each condition."""
     summary: dict[str, dict[str, int]] = {}
@@ -178,14 +187,25 @@ def main() -> None:
     ]
     with ProcessPoolExecutor(max_workers=os.cpu_count()) as pool:
         scores = list(pool.map(_score_seed, jobs))
+        regional = list(
+            pool.map(
+                _score_regional,
+                [
+                    (number, condition)
+                    for condition in options.conditions
+                    for number in range(len(REGIONAL_LAYOUTS))
+                ],
+            )
+        )
     report = {
         "first_seed": options.first_seed,
         "layouts": options.layouts,
         "summary": {
             kind: summarise([item for item in scores if item.kind == kind])
             for kind in options.kinds
-        },
-        "incomplete": [asdict(item) for item in scores if not item.is_complete],
+        }
+        | {"regional": summarise(regional)},
+        "incomplete": [asdict(item) for item in (*scores, *regional) if not item.is_complete],
     }
     if options.output:
         options.output.write_text(json.dumps(report, indent=2) + "\n")
