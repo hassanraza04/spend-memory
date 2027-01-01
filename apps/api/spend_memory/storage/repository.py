@@ -95,6 +95,9 @@ _RAW_FIELDS = (
     "extraction_confidence",
 )
 
+# Parsers that were removed, whose stored imports are kept as they are.
+_RETIRED_PARSER_IDS = frozenset({"ubl-account-statement-pdf"})
+
 DEFAULT_IMPORT_LIMITS = ImportLimits()
 _IMPORT_GATES = WeakValueDictionary()
 _IMPORT_GATES_LOCK = Lock()
@@ -322,6 +325,34 @@ class ImportRepository:
                 document_sha256=document_sha256,
                 final_path=final_path,
             )
+
+    def find_retired_parser_import(
+        self, *, document: bytes, filename: str, declared_mime_type: str
+    ) -> ImportResult | None:
+        """Return the active run of a parser that no longer exists.
+
+        Reading the file again would give its rows new ids and drop the
+        corrections the user made to the stored ones.
+        """
+        with open_database(self.database_path) as connection:
+            run = connection.execute(
+                """
+                SELECT r.parser_id, r.parser_version
+                FROM source_documents d
+                JOIN import_runs r ON r.document_id = d.document_id AND r.is_active
+                WHERE d.sha256_hex = ?
+                """,
+                [sha256(document).hexdigest()],
+            ).fetchone()
+        if run is None or run[0] not in _RETIRED_PARSER_IDS:
+            return None
+        return self.find_existing_import(
+            document=document,
+            filename=filename,
+            declared_mime_type=declared_mime_type,
+            parser_id=run[0],
+            parser_version=run[1],
+        )
 
     def record_isolated_parse_error(
         self,

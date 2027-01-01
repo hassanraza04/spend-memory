@@ -8,6 +8,7 @@ import pytest
 from app.main import create_app
 from fastapi.testclient import TestClient
 from spend_memory.api.dependencies import LocalSettings, get_ingestion_service
+from spend_memory.ingestion.base import ParsedRawTransaction
 from spend_memory.ingestion.service import IngestionService
 from spend_memory.storage.repository import ImportRepositoryError
 
@@ -83,6 +84,47 @@ def test_choosing_an_earlier_currency_again_makes_it_the_active_one(tmp_path: Pa
         assert connection.execute(
             "SELECT parser_version FROM import_runs WHERE is_active"
         ).fetchall() == [("1.0+GBP",)]
+
+
+def test_a_statement_read_by_the_retired_ubl_parser_keeps_its_corrections(
+    service: IngestionService,
+) -> None:
+    upload = {
+        "document": draw_statement(DEVELOPMENT_LAYOUTS[0]),
+        "filename": "statement.pdf",
+        "declared_mime_type": "application/pdf",
+    }
+    original = service.repository.store_preparsed_document(
+        **upload,
+        parser_id="ubl-account-statement-pdf",
+        parser_version="1.1",
+        transactions=[
+            ParsedRawTransaction(
+                date_text="01-Jan-2026",
+                description_text="SHOP",
+                amount_text="5.00",
+                currency_text="PKR",
+                source_page=1,
+                source_row=1,
+                source_text="01-Jan-2026 SHOP 5.00",
+                extraction_method="embedded_text",
+                normalized_amount_text="-500",
+            )
+        ],
+    )
+    with duckdb.connect(str(service.repository.database_path)) as connection:
+        connection.execute(
+            "INSERT INTO transaction_reviews (raw_transaction_id, decision) "
+            "SELECT raw_transaction_id, 'accepted' FROM raw_transactions"
+        )
+
+    repeated = service.import_document(**upload)
+    _dbt_build(service.repository.database_path)
+
+    assert repeated == replace(original, was_already_imported=True)
+    assert _query(
+        service, "SELECT net_amount_minor, verification_status FROM analytics.mart_transactions"
+    ) == [(-500, "accepted")]
 
 
 def test_refuses_an_unknown_currency(service: IngestionService) -> None:

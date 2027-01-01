@@ -74,8 +74,14 @@ class IngestionService:
                 parser_id=parser_id,
                 parser_version=parser_version,
             )
-            if existing is not None:
-                return existing
+        else:
+            existing = self.repository.find_retired_parser_import(
+                document=document,
+                filename=filename,
+                declared_mime_type=declared_mime_type,
+            )
+        if existing is not None:
+            return existing
         registry = (
             self.parser_registry.with_currency(currency) if currency else self.parser_registry
         )
