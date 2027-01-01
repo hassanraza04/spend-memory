@@ -24,6 +24,11 @@ from spend_memory.ingestion.resource_limits import (
     ResourceLimits,
     apply_resource_limits,
 )
+from spend_memory.storage.database import (
+    database_write_lock,
+    insert_rows,
+    open_database,
+)
 
 
 @dataclass(frozen=True)
@@ -73,11 +78,26 @@ class ImportLimits:
         )
 
 
+_RAW_FIELDS = (
+    "date_text",
+    "description_text",
+    "amount_text",
+    "normalized_amount_text",
+    "normalized_date_text",
+    "currency_text",
+    "source_page",
+    "source_row",
+    "source_text",
+    "extraction_method",
+    "raw_account_identity",
+    "raw_account_reference",
+    "raw_balance_text",
+    "extraction_confidence",
+)
+
 DEFAULT_IMPORT_LIMITS = ImportLimits()
 _IMPORT_GATES = WeakValueDictionary()
 _IMPORT_GATES_LOCK = Lock()
-_DATABASE_GATES = WeakValueDictionary()
-_DATABASE_GATES_LOCK = Lock()
 
 
 @contextmanager
@@ -89,31 +109,6 @@ def _import_gate(key: tuple[str, str, str]) -> Iterator[None]:
             _IMPORT_GATES[key] = gate
     with gate:
         yield
-
-
-@contextmanager
-def database_write_lock(database_path: Path) -> Iterator[None]:
-    """Serialize every DuckDB writer in this process and across local workers."""
-    resolved_database_path = database_path.resolve()
-    gate_key = str(resolved_database_path)
-    with _DATABASE_GATES_LOCK:
-        gate = _DATABASE_GATES.get(gate_key)
-        if gate is None:
-            gate = Lock()
-            _DATABASE_GATES[gate_key] = gate
-
-    resolved_database_path.parent.mkdir(parents=True, exist_ok=True)
-    lock_path = resolved_database_path.with_name(
-        f".{resolved_database_path.name}.write.lock"
-    )
-    with gate:
-        lock_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
-        try:
-            fcntl.flock(lock_fd, fcntl.LOCK_EX)
-            yield
-        finally:
-            fcntl.flock(lock_fd, fcntl.LOCK_UN)
-            os.close(lock_fd)
 
 
 @contextmanager
@@ -200,10 +195,13 @@ def apply_migrations(
     database_path.parent.mkdir(parents=True, exist_ok=True)
     storage_directory = Path(__file__).parent
     migration_directory = migration_directory or storage_directory / "migrations"
+    migration_paths = sorted(migration_directory.glob("*.sql"))
+    if {path.stem for path in migration_paths} <= _applied_migrations(database_path):
+        return
 
     with (
         database_write_lock(database_path),
-        duckdb.connect(str(database_path)) as connection,
+        open_database(database_path, create=True) as connection,
     ):
         connection.execute("BEGIN TRANSACTION")
         try:
@@ -216,7 +214,7 @@ def apply_migrations(
                     "SELECT version FROM storage_migrations"
                 ).fetchall()
             }
-            for migration_path in sorted(migration_directory.glob("*.sql")):
+            for migration_path in migration_paths:
                 if migration_path.stem in applied:
                     continue
                 connection.execute(migration_path.read_text(encoding="utf-8"))
@@ -228,6 +226,15 @@ def apply_migrations(
         except BaseException:
             connection.execute("ROLLBACK")
             raise
+
+
+def _applied_migrations(database_path: Path) -> set[str]:
+    try:
+        with open_database(database_path) as connection:
+            rows = connection.execute("SELECT version FROM storage_migrations").fetchall()
+    except duckdb.CatalogException:
+        return set()
+    return {version for (version,) in rows}
 
 
 class ImportRepository:
@@ -308,7 +315,7 @@ class ImportRepository:
         ):
             with (
                 database_write_lock(self.database_path),
-                duckdb.connect(str(self.database_path)) as connection,
+                open_database(self.database_path) as connection,
             ):
                 existing = connection.execute(
                     """
@@ -442,7 +449,7 @@ class ImportRepository:
         """Mark a synthetic document after it passes the normal safe ingress."""
         with (
             database_write_lock(self.database_path),
-            duckdb.connect(str(self.database_path)) as connection,
+            open_database(self.database_path) as connection,
         ):
             connection.execute(
                 "UPDATE source_documents SET is_demo = true WHERE document_id = ?",
@@ -450,7 +457,7 @@ class ImportRepository:
             )
 
     def inspect_document(self, document_id: UUID) -> ImportInspection | None:
-        with duckdb.connect(str(self.database_path), read_only=True) as connection:
+        with open_database(self.database_path) as connection:
             row = connection.execute(
                 """
                 SELECT documents.document_id, runs.run_id, documents.original_filename,
@@ -469,7 +476,7 @@ class ImportRepository:
     def read_document_for_reprocess(
         self, document_id: UUID
     ) -> tuple[bytes, str, str] | None:
-        with duckdb.connect(str(self.database_path), read_only=True) as connection:
+        with open_database(self.database_path) as connection:
             row = connection.execute(
                 """
                 SELECT storage_filename, sha256_hex, original_filename, mime_type
@@ -506,7 +513,7 @@ class ImportRepository:
     ) -> ImportResult:
         with (
             database_write_lock(self.database_path),
-            duckdb.connect(str(self.database_path)) as connection,
+            open_database(self.database_path) as connection,
         ):
             existing = connection.execute(
                 """
@@ -567,7 +574,7 @@ class ImportRepository:
         try:
             with (
                 database_write_lock(self.database_path),
-                duckdb.connect(str(self.database_path)) as connection,
+                open_database(self.database_path) as connection,
             ):
                 connection.execute("BEGIN TRANSACTION")
                 try:
@@ -630,50 +637,20 @@ class ImportRepository:
                         """,
                         [document_id, run_id],
                     )
-                    for source_ordinal, transaction in enumerate(transactions, start=1):
-                        connection.execute(
-                            """
-                            INSERT INTO raw_transactions (
-                                raw_transaction_id,
-                                import_run_id,
-                                source_ordinal,
-                                date_text,
-                                description_text,
-                                amount_text,
-                                normalized_amount_text,
-                                normalized_date_text,
-                                currency_text,
-                                source_page,
-                                source_row,
-                                source_text,
-                                extraction_method,
-                                raw_account_identity,
-                                raw_account_reference,
-                                raw_balance_text,
-                                extraction_confidence
-                            )
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                            """,
+                    insert_rows(
+                        connection,
+                        "raw_transactions",
+                        ("raw_transaction_id", "import_run_id", "source_ordinal", *_RAW_FIELDS),
+                        [
                             [
                                 uuid4(),
                                 run_id,
                                 source_ordinal,
-                                transaction.date_text,
-                                transaction.description_text,
-                                transaction.amount_text,
-                                transaction.normalized_amount_text,
-                                transaction.normalized_date_text,
-                                transaction.currency_text,
-                                transaction.source_page,
-                                transaction.source_row,
-                                transaction.source_text,
-                                transaction.extraction_method,
-                                transaction.raw_account_identity,
-                                transaction.raw_account_reference,
-                                transaction.raw_balance_text,
-                                transaction.extraction_confidence,
-                            ],
-                        )
+                                *(getattr(transaction, field) for field in _RAW_FIELDS),
+                            ]
+                            for source_ordinal, transaction in enumerate(transactions, start=1)
+                        ],
+                    )
 
                     if not _file_has_sha256(final_path, document_sha256):
                         remove_final_file_on_failure = existing_document is None
@@ -752,7 +729,7 @@ class ImportRepository:
     ) -> None:
         with (
             database_write_lock(self.database_path),
-            duckdb.connect(str(self.database_path)) as connection,
+            open_database(self.database_path) as connection,
         ):
             connection.execute(
                 """

@@ -48,6 +48,7 @@ export type Transaction = {
   category: string | null;
   counterparty: string | null;
   state: string;
+  verification?: "verified" | "accepted";
   source: {
     document: string;
     ordinal: number;
@@ -57,6 +58,34 @@ export type Transaction = {
     extraction_confidence: number;
   };
 };
+
+export type HeldReason = "invalid_date" | "missing_description" | "unsupported_currency" | "invalid_amount" | "balance_mismatch" | "statement_balance_mismatch" | "statement_total_mismatch" | "missing_account" | "single_transaction" | "no_running_balance";
+export type HeldStatement = { import_run_id: string; document: string; transaction_count: number; acceptable_count: number; reasons: { reason: HeldReason; transaction_count: number }[] };
+export type HeldTransaction = {
+  transaction_id: string;
+  import_run_id: string;
+  document: string;
+  source_ordinal: number;
+  source_page: number | null;
+  source_row: number | null;
+  source_text: string | null;
+  date_text: string;
+  description: string;
+  amount_text: string;
+  currency_text: string | null;
+  balance_text: string | null;
+  transaction_date: string | null;
+  account: string;
+  currency: string | null;
+  amount_minor: number | null;
+  direction: Direction | null;
+  reason: HeldReason;
+  can_accept: boolean;
+  expected_balance_minor: number | null;
+  printed_balance_minor: number | null;
+};
+export type ReviewDecision = "accepted" | "dismissed" | "pending";
+export type ReviewSelection = { transaction_ids: string[] } | { import_run_id: string };
 
 export type Page<T> = { items: T[]; limit: number; offset: number; total: number };
 export type TransactionScope = Record<string, string | undefined>;
@@ -118,6 +147,19 @@ export class ApiClient {
 
   async listExcludedTransactions(scope: TransactionScope = {}): Promise<Page<Transaction>> {
     return this.request<Page<Transaction>>(`/excluded-transactions${query(scope)}`);
+  }
+
+  async listUnverifiedStatements(): Promise<HeldStatement[]> {
+    const result = await this.request<{ statements?: HeldStatement[] }>("/unverified-statements");
+    return Array.isArray(result.statements) ? result.statements : [];
+  }
+
+  async listUnverifiedTransactions(scope: TransactionScope = {}): Promise<Page<HeldTransaction>> {
+    return this.request<Page<HeldTransaction>>(`/unverified-transactions${query(scope)}`);
+  }
+
+  async reviewTransactions(decision: ReviewDecision, selection: ReviewSelection): Promise<{ transaction_ids: string[] }> {
+    return this.request<{ transaction_ids: string[] }>("/transaction-reviews", json("POST", { decision, ...selection }));
   }
 
   async getBalances(scope: TransactionScope = {}): Promise<Balances> {

@@ -15,13 +15,6 @@ models:
           - not_null:
               config:
                 where: "is_valid"
-      - name: currency
-        tests:
-          - accepted_values:
-              arguments:
-                values: [AED, PKR]
-              config:
-                where: "is_valid"
       - name: direction
         tests:
           - accepted_values:
@@ -29,8 +22,3 @@ models:
                 values: [debit, credit]
               config:
                 where: "is_valid"
-      - name: parser_id
-        tests:
-          - accepted_values:
-              arguments:
-                values: [canonical-csv, synthetic-aed-tabular-pdf, synthetic-pkr-compact-pdf, ubl-account-statement-pdf]

@@ -44,6 +44,7 @@ def serialize_transaction(row: SearchRow) -> TransactionResponse:
         category=row.category.category_label if row.category.category_id is not None else None,
         counterparty=row.counterparty_label,
         state=row.state,
+        verification=row.verification,
         source=SourceEvidenceResponse(
             document=row.source_document,
             ordinal=row.source_ordinal,

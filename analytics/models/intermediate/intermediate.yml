@@ -12,10 +12,6 @@ models:
                 field: run_id
       - name: account_identity
       - name: currency
-        tests:
-          - accepted_values:
-              arguments:
-                values: [AED, PKR]
       - name: net_amount_minor
         tests:
           - not_null
@@ -27,3 +23,18 @@ models:
           - accepted_values:
               arguments:
                 values: [reconciled, unreconciled, not_available]
+
+  - name: int_transaction_verification
+    columns:
+      - name: raw_transaction_id
+        tests: [not_null, unique]
+      - name: verification_status
+        tests:
+          - accepted_values:
+              arguments:
+                values: [verified, accepted, dismissed, unverified]
+      - name: verification_reason
+        tests:
+          - not_null:
+              config:
+                where: "verification_status <> 'verified'"

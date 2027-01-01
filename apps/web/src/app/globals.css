@@ -334,3 +334,19 @@ td span { max-width: 250px; overflow: hidden; color: var(--muted); font-size: 0.
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
 }
+
+.verification-notice { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem 1.5rem; align-items: center; margin-bottom: 2rem; padding: 0.6rem 1rem; border: 1px solid var(--border); border-left: 4px solid var(--action); border-radius: var(--radius-control); background: var(--surface-raised); }
+.verification-notice p { margin: 0; font-weight: 700; }
+.held-statement tbody tr { cursor: default; }
+.held-statement > .button { margin-top: 0.85rem; }
+.held-actions { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+.held-reason { max-width: 46ch; margin: 0.35rem 0 0; color: var(--muted); font-size: 0.84rem; }
+.status-badge.unverified { margin-right: 0.25rem; color: var(--action); background: color-mix(in srgb, var(--action) 12%, transparent); font-style: normal; }
+@media (max-width: 680px) {
+  .held-statement .ledger-heading { margin-bottom: 0.85rem; }
+  .held-statement table, .held-statement tbody, .held-statement tr, .held-statement td { display: block; width: 100%; min-width: 0; }
+  .held-statement thead { display: none; }
+  .held-statement tbody tr { padding: 0.75rem 0; border-top: 1px solid var(--border); }
+  .held-statement tbody td { padding: 0.2rem 0; border: 0; overflow-wrap: anywhere; }
+  .held-reason { max-width: none; }
+}

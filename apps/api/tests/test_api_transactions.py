@@ -78,6 +78,7 @@ def test_transactions_page_trusted_rows_and_source_evidence(tmp_path: Path) -> N
                 "category": None,
                 "counterparty": None,
                 "state": "unresolved",
+                "verification": "verified",
                 "source": {
                     "document": "statement.csv",
                     "ordinal": 1,

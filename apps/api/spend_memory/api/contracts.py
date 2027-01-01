@@ -158,6 +158,7 @@ class TransactionResponse(BaseModel):
     category: str | None
     counterparty: str | None
     state: str
+    verification: Literal["verified", "accepted"]
     source: SourceEvidenceResponse
 
 
@@ -434,6 +435,85 @@ class InsightStateRequest(BaseModel):
     @classmethod
     def normalize_reason(cls, value: str | None) -> str | None:
         return value.strip() or None if value else None
+
+
+VerificationReason = Literal[
+    "invalid_date",
+    "missing_description",
+    "unsupported_currency",
+    "invalid_amount",
+    "balance_mismatch",
+    "statement_balance_mismatch",
+    "statement_total_mismatch",
+    "missing_account",
+    "single_transaction",
+    "no_running_balance",
+]
+
+
+class HeldReasonResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    reason: VerificationReason
+    transaction_count: int = Field(ge=1)
+
+
+class HeldStatementResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    import_run_id: UUID
+    document: str
+    transaction_count: int = Field(ge=1)
+    acceptable_count: int = Field(ge=0)
+    reasons: tuple[HeldReasonResponse, ...]
+
+
+class HeldStatementsResponse(BaseModel):
+    statements: tuple[HeldStatementResponse, ...]
+
+
+class HeldTransactionResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    transaction_id: UUID
+    import_run_id: UUID
+    document: str
+    source_ordinal: int
+    source_page: int | None
+    source_row: int | None
+    source_text: str | None
+    date_text: str
+    description: str
+    amount_text: str
+    currency_text: str | None
+    balance_text: str | None
+    transaction_date: date | None
+    account: str
+    currency: str | None
+    amount_minor: int | None
+    direction: Direction | None
+    reason: VerificationReason
+    can_accept: bool
+    expected_balance_minor: int | None
+    printed_balance_minor: int | None
+
+
+class TransactionReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["accepted", "dismissed", "pending"]
+    transaction_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=10_000)
+    import_run_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def names_rows_or_one_statement(self) -> "TransactionReviewRequest":
+        if (self.transaction_ids is None) == (self.import_run_id is None):
+            raise ValueError("transaction_ids_or_import_run_id_required")
+        return self
+
+
+class TransactionReviewResponse(BaseModel):
+    transaction_ids: list[UUID]
 
 
 class MutationResponse(BaseModel):

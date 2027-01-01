@@ -403,6 +403,7 @@ def test_initial_migration_is_transactional_and_idempotent(tmp_path: Path) -> No
         ("0006_counterparties",),
         ("0007_demo_imports",),
         ("0008_transaction_insight_states",),
+        ("0009_transaction_reviews",),
     ]
     assert {
         "source_documents",

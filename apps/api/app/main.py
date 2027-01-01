@@ -1,6 +1,9 @@
-from asyncio import Lock
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from os import environ
 from pathlib import Path
+from threading import Thread
 from urllib.parse import urlparse, urlsplit
 
 import uvicorn
@@ -16,6 +19,7 @@ from spend_memory.api.errors import (
     unexpected_error_handler,
     validation_error_handler,
 )
+from spend_memory.local_refresh import LocalWorkspaceRefresh
 from starlette.exceptions import HTTPException
 
 LOCAL_API_HOST = "127.0.0.1"
@@ -47,21 +51,31 @@ def _is_trusted_host(header: str, trusted_hosts: set[str]) -> bool:
         return False
 
 
+def prepare_workspace(database_path: Path) -> None:
+    try:
+        LocalWorkspaceRefresh(database_path).prepare()
+    except Exception:  # noqa: BLE001 - the next import retries and reports failure
+        logging.getLogger(__name__).warning("The local workspace could not be prepared.")
+
+
+@asynccontextmanager
+async def prepare_workspace_on_startup(app: FastAPI) -> AsyncIterator[None]:
+    """Build the analytics views in the background so the first import is quick."""
+    Thread(
+        target=prepare_workspace, args=(app.state.settings.database_path,), daemon=True
+    ).start()
+    yield
+
+
 def create_app(
     database_path: Path,
     data_directory: Path,
     allowed_web_origins: set[str] | None = None,
 ) -> FastAPI:
-    app = FastAPI(title="Spend Memory API")
+    app = FastAPI(title="Spend Memory API", lifespan=prepare_workspace_on_startup)
     app.state.settings = LocalSettings(database_path, data_directory, data_directory.parent)
-    app.state.database_request_lock = Lock()
     trusted_web_origins = allowed_web_origins or LOCAL_WEB_ORIGINS
     trusted_hosts = configured_hosts()
-
-    @app.middleware("http")
-    async def serialize_local_database_access(request, call_next):
-        async with app.state.database_request_lock:
-            return await call_next(request)
 
     @app.middleware("http")
     async def reject_cross_origin_mutations(request, call_next):

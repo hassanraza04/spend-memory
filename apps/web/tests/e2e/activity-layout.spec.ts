@@ -6,9 +6,12 @@ type ControlBox = { name: string; x: number; y: number; width: number; height: n
 
 async function controlBox(name: string, locator: Locator): Promise<ControlBox> {
   await expect(locator, `${name} should be visible`).toBeVisible();
-  const box = await locator.boundingBox();
-  expect(box, `${name} should have layout geometry`).not.toBeNull();
-  return { name, ...box!, right: box!.x + box!.width, bottom: box!.y + box!.height };
+  const box = await locator.evaluate((element) => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return { x: x + window.scrollX, y: y + window.scrollY, width, height };
+  });
+  expect(box.width * box.height, `${name} should have layout geometry`).toBeGreaterThan(0);
+  return { name, ...box, right: box.x + box.width, bottom: box.y + box.height };
 }
 
 function overlaps(first: ControlBox, second: ControlBox) {
@@ -18,6 +21,7 @@ function overlaps(first: ControlBox, second: ControlBox) {
 test("keeps activity controls collision-free at each supported viewport", async ({ page, freshRecord }, testInfo) => {
   await freshRecord();
   await resetDemo(page);
+  await page.waitForLoadState("networkidle");
   const issues: string[] = [];
   const geometry: Record<number, ControlBox[]> = {};
 
