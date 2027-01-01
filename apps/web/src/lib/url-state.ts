@@ -1,4 +1,4 @@
-export type WorkspaceView = "this-month" | "all-activity" | "people-places" | "compare" | "needs-review" | "data";
+export type WorkspaceView = "this-month" | "all-activity" | "people-places" | "compare" | "needs-review" | "import" | "data";
 
 export type WorkspaceState = {
   after?: string;
@@ -66,7 +66,7 @@ const fieldForKey = {
   unresolved_group: "unresolvedGroup",
 } as const;
 
-const views: readonly WorkspaceView[] = ["this-month", "all-activity", "people-places", "compare", "needs-review", "data"];
+const views: readonly WorkspaceView[] = ["this-month", "all-activity", "people-places", "compare", "needs-review", "import", "data"];
 
 export function workspaceStateFrom(
   params: URLSearchParams,

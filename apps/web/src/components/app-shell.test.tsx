@@ -66,6 +66,26 @@ describe("AppShell", () => {
     expect(screen.getByText("Synthetic demo")).toBeTruthy();
   });
 
+  it("links to the import page from every section", () => {
+    window.history.replaceState({}, "", "/?view=compare");
+    const visited: string[] = [];
+    render(<AppShell onNavigate={(view) => visited.push(view)}>Record</AppShell>);
+
+    const link = screen.getByRole("link", { name: "Import" });
+    expect(link.getAttribute("href")).toBe("?view=import");
+    expect(link.getAttribute("aria-current")).toBeNull();
+    fireEvent.click(link);
+
+    expect(visited).toEqual(["import"]);
+  });
+
+  it("marks the import page as current", () => {
+    window.history.replaceState({}, "", "/?view=import");
+    render(<AppShell>Record</AppShell>);
+
+    expect(screen.getByRole("link", { name: "Import" }).getAttribute("aria-current")).toBe("page");
+  });
+
   it("does not carry the current section scope into another section", () => {
     render(<AppShell>Record</AppShell>);
     window.history.replaceState({}, "", "/?after=2024-01-01&before=2024-04-01");

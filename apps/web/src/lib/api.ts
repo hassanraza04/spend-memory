@@ -33,6 +33,7 @@ export type WorkspaceContext = {
   latestMonthStart: string | null;
   latestMonthEnd: string | null;
   accounts: { account: string; currencies: string[] }[];
+  isDemo?: boolean;
 };
 
 export type Transaction = {

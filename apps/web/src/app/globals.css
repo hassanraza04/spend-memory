@@ -73,6 +73,9 @@ a { color: inherit; }
 
 .demo-label { margin: 0 0 0 auto; color: #e7b56c; font-size: 0.78rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
 
+.import-link { margin-left: auto; border-radius: var(--radius-control); padding: 0.42rem 0.68rem; color: var(--navigation); background: #e7b56c; font-weight: 700; text-decoration: none; }
+.demo-label + .import-link { margin-left: 0; }
+
 .theme-toggle {
   border: 1px solid color-mix(in srgb, currentColor 32%, transparent);
   border-radius: var(--radius-control);
@@ -146,6 +149,8 @@ h1 {
 
 .start-choice h2 { margin-bottom: 0.5rem; font-family: "Source Serif 4 Variable", Georgia, "Times New Roman", serif; font-size: 1.65rem; font-weight: 500; letter-spacing: -0.035em; }
 .start-choice > p:not(.choice-number) { min-height: 3.3rem; color: var(--muted); }
+
+.import-panel { max-width: 560px; min-height: 0; }
 
 .button { border: 0; border-radius: 999px; padding: 0.66rem 0.9rem; font-weight: 800; cursor: pointer; }
 .button:disabled { cursor: wait; opacity: 0.6; }

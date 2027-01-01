@@ -3,6 +3,7 @@
 
 import { useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 
+import { demoWorkspaceIsMarked } from "../lib/demo-workspace";
 import { toWorkspaceHref, workspaceViewFrom, type WorkspaceView } from "../lib/url-state";
 import { ThemeToggle } from "./theme-toggle";
 
@@ -33,14 +34,6 @@ function serverSearch() {
   return "";
 }
 
-function demoIsActive() {
-  try {
-    return window.localStorage?.getItem("spend-memory-demo-workspace") === "true";
-  } catch {
-    return false;
-  }
-}
-
 export function AppShell({ children, heldCount = 0, onNavigate }: Readonly<{ children: ReactNode; heldCount?: number; onNavigate?: (view: WorkspaceView) => void }>) {
   const params = new URLSearchParams(useSyncExternalStore(subscribeToNothing, browserSearch, serverSearch));
   const activeView = workspaceViewFrom(params);
@@ -51,7 +44,8 @@ export function AppShell({ children, heldCount = 0, onNavigate }: Readonly<{ chi
         <a className="wordmark" href={toWorkspaceHref({}, "this-month")} aria-label="Spend Memory home" onClick={(event) => navigateWithinWorkspace(event, "this-month", onNavigate)}>
           <span>Spend</span> Memory
         </a>
-        {typeof window !== "undefined" && demoIsActive() && <p className="demo-label">Synthetic demo</p>}
+        {typeof window !== "undefined" && demoWorkspaceIsMarked() && <p className="demo-label">Synthetic demo</p>}
+        <a className="import-link" href={toWorkspaceHref({}, "import")} aria-current={activeView === "import" ? "page" : undefined} onClick={(event) => navigateWithinWorkspace(event, "import", onNavigate)}>Import</a>
         <ThemeToggle />
       </header>
       <nav className="section-strip" aria-label="Workspace sections">
