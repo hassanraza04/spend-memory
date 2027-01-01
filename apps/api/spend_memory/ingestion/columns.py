@@ -23,6 +23,8 @@ NUMERIC = (DEBIT, CREDIT, AMOUNT, BALANCE)
 PAYMENTS = "payments"
 # A card prints the foreign amount beside the one it billed, and only the second counts.
 BILLED, FOREIGN = "billed", "foreign"
+# "Local" is the account's country on some banks and the shop's country on others.
+LOCAL, LOCAL_CURRENCY = "local", "local_currency"
 ACCOUNT_CURRENCY, ORIGINAL_CURRENCY = "account_currency", "original_currency"
 # Amount columns that lost to a better one, or to one that is no better.
 DISPLACED, RIVAL = "displaced", "rival"
@@ -76,10 +78,12 @@ _NAMES = {
     PAYMENTS: "payments|payment|payment amount",
     AMOUNT: "amount|transaction amount|net amount|gross amount|total amount",
     BILLED: """billing amount|billed amount|amount billed|amount in account currency|
-        account currency amount|settlement amount|settled amount|local amount|
-        local currency amount""",
+        account currency amount|settlement amount|settled amount|charged amount""",
+    LOCAL: "local amount|local currency amount|amount lcy|lcy amount",
+    LOCAL_CURRENCY: "local currency",
     FOREIGN: """original amount|foreign amount|foreign currency amount|amount foreign|
-        amount in foreign currency|original currency amount""",
+        amount in foreign currency|original currency amount|
+        amount fcy|fcy amount""",
     ORIGINAL_CURRENCY: "transaction currency",
     BALANCE: """balance|running balance|closing balance|available balance|account balance|
         ledger balance|balance amount|balance after|balance after transaction|
@@ -90,7 +94,7 @@ _NAMES = {
     STATUS: "status|state|transaction status",
     IGNORED: """original currency|foreign currency|fee|fee amount|vat|tax|exchange rate|fx rate|rate|time|category|notes|
         sort code|product|location|city|country|cheque or slip|emoji|address|
-        tags|local currency|notes and tags|category split""",
+        tags|notes and tags|category split""",
 }
 
 
@@ -168,6 +172,11 @@ def settle_roles(
     One amount column is kept. It is the one that says it holds the billed amount, then
     the one that names a currency, then the first.
     """
+    # A bank that names the local currency apart keeps its own beside the plain amount.
+    local_is_foreign = {AMOUNT, LOCAL, LOCAL_CURRENCY} <= set(roles)
+    roles = [
+        (FOREIGN if local_is_foreign else AMOUNT) if role == LOCAL else role for role in roles
+    ]
     settled = list(roles)
     amounts = [index for index, role in enumerate(roles) if role in {AMOUNT, BILLED}]
     billed = [index for index in amounts if roles[index] == BILLED]
@@ -181,10 +190,11 @@ def settle_roles(
     meanings = {
         PAYMENTS: CREDIT if DEBIT in roles else DEBIT,
         ACCOUNT_CURRENCY: CURRENCY,
+        LOCAL_CURRENCY: IGNORED,
         # Beside two amounts, a plain currency column may belong to either of them.
         ORIGINAL_CURRENCY: IGNORED if has_other_currency else CURRENCY,
     }
-    if has_other_currency and ORIGINAL_CURRENCY not in roles:
+    if has_other_currency and ORIGINAL_CURRENCY not in roles and not local_is_foreign:
         meanings[CURRENCY] = IGNORED
     return [meanings.get(role, role) for role in settled]
 

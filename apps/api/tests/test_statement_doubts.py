@@ -586,3 +586,24 @@ def test_a_balance_of_money_owed_does_not_turn_charges_into_income(heading: str,
 def test_a_smudge_in_a_scan_names_no_currency() -> None:
     assert find_currency("Account statement\noe Ie aed Bea eet", scanned=True) is None
     assert find_currency("Account statement\nTotals AED", scanned=True) == "AED"
+
+
+def test_the_local_amount_of_a_purchase_abroad_is_not_the_billed_one() -> None:
+    assert _csv(
+        "Date,Description,Amount,Currency,Local amount,Local currency\n"
+        "13/01/2026,CAFE PARIS,-8.60,GBP,-10.00,EUR\n"
+        "14/01/2026,TESCO,-5.00,GBP,-5.00,GBP\n"
+    ) == [("-860", "GBP", False), ("-500", "GBP", False)]
+
+
+def test_a_local_amount_that_may_be_the_billed_one_is_held() -> None:
+    text = "Date,Description,Amount,Local amount\n13/01/2026,CAFE,-8.60,-10.00"
+    assert [held for *_, held in _csv(text, "AED")] == [True]
+
+
+@pytest.mark.parametrize(
+    "names", ["Transaction Amount,Charged Amount (AED)", "Amount FCY,Amount LCY"]
+)
+def test_other_names_for_the_billed_amount(names: str) -> None:
+    text = f"Date,Description,{names}\n13/01/2026,AMZN,-100.00,-367.30"
+    assert _csv(text, "AED") == [("-36730", "AED", False)]
