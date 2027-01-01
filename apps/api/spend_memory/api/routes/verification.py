@@ -10,6 +10,8 @@ from spend_memory.api.contracts import (
     HeldTransactionResponse,
     Page,
     PageRequest,
+    ReviewedStatementResponse,
+    ReviewedTransactionResponse,
     TransactionReviewRequest,
     TransactionReviewResponse,
 )
@@ -37,10 +39,14 @@ def list_unverified_statements(
 ) -> HeldStatementsResponse:
     try:
         statements = repository.list_statements()
+        reviewed = repository.list_reviewed_statements()
+        has_imports = repository.has_imports()
     except RuntimeError:
         raise _records_unavailable() from None
     return HeldStatementsResponse(
-        statements=tuple(HeldStatementResponse.model_validate(item) for item in statements)
+        has_imports=has_imports,
+        statements=tuple(HeldStatementResponse.model_validate(item) for item in statements),
+        reviewed=tuple(ReviewedStatementResponse.model_validate(item) for item in reviewed),
     )
 
 
@@ -56,6 +62,26 @@ def list_unverified_transactions(
         raise _records_unavailable() from None
     return Page(
         items=[HeldTransactionResponse.model_validate(item) for item in items],
+        limit=page.limit,
+        offset=page.offset,
+        total=total,
+    )
+
+
+@router.get("/reviewed-transactions", response_model=Page[ReviewedTransactionResponse])
+def list_reviewed_transactions(
+    page: Annotated[PageRequest, Depends()],
+    repository: Annotated[VerificationRepository, Depends(get_verification_repository)],
+    import_run_id: Annotated[UUID, Query()],
+) -> Page[ReviewedTransactionResponse]:
+    try:
+        items, total = repository.list_reviewed_transactions(
+            import_run_id, page.limit, page.offset
+        )
+    except RuntimeError:
+        raise _records_unavailable() from None
+    return Page(
+        items=[ReviewedTransactionResponse.model_validate(item) for item in items],
         limit=page.limit,
         offset=page.offset,
         total=total,

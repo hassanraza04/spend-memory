@@ -130,3 +130,9 @@ models:
         tests: [not_null]
       - name: can_accept
         tests: [not_null]
+
+  - name: mart_reviewed_transactions
+    description: Held rows a person has accepted or dismissed.
+    columns:
+      - name: raw_transaction_id
+        tests: [not_null, unique]
