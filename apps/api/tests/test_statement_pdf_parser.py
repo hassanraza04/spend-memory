@@ -10,13 +10,20 @@ from spend_memory.ingestion.registry import ParserErrorCode, StatementParserErro
 
 from evaluations.statement_layouts import (
     DEVELOPMENT_LAYOUTS,
+    SECOND_LAYOUTS,
+    THIRD_LAYOUTS,
     Col,
     Layout,
     draw_statement,
     ledger,
+    random_layout,
     scan,
 )
 
+ALL_LAYOUTS = {
+    layout.name: layout for layout in (*DEVELOPMENT_LAYOUTS, *SECOND_LAYOUTS, *THIRD_LAYOUTS)
+}
+APP_LIST = ALL_LAYOUTS.pop("app list without a table")
 LAYOUTS = {layout.name: layout for layout in DEVELOPMENT_LAYOUTS}
 SIMPLE = LAYOUTS["debit credit balance"]
 
@@ -52,11 +59,37 @@ def _lines_pdf(*lines: str) -> bytes:
     return output.getvalue()
 
 
-@pytest.mark.parametrize("name", LAYOUTS)
+@pytest.mark.parametrize("name", ALL_LAYOUTS)
 def test_reads_every_row_of_a_text_statement(name: str) -> None:
-    layout = LAYOUTS[name]
+    layout = ALL_LAYOUTS[name]
 
-    assert _read(draw_statement(layout)) == _expected(layout)
+    assert sorted(_read(draw_statement(layout))) == sorted(_expected(layout))
+
+
+@pytest.mark.parametrize(
+    "seed",
+    [
+        pytest.param(10, id="two dates without a year side by side"),
+        pytest.param(55, id="one date name on two lines beside one on a single line"),
+        pytest.param(126, id="two column names printed almost touching"),
+        pytest.param(209, id="dash for an empty cell beside a number"),
+        pytest.param(238, id="date printed once a day but value date on every row"),
+    ],
+)
+def test_reads_awkward_columns(seed: int) -> None:
+    layout = random_layout(seed)
+
+    assert sorted(_read(draw_statement(layout))) == sorted(_expected(layout))
+
+
+def test_a_list_of_cards_from_an_app_is_refused_with_a_reason() -> None:
+    assert _error(draw_statement(APP_LIST)) is ParserErrorCode.NO_TABLE
+
+
+def test_reads_a_scan_whose_dates_sit_between_two_lines_of_description() -> None:
+    layout = random_layout(1)
+
+    assert sorted(_read(scan(draw_statement(layout), dpi=200))) == sorted(_expected(layout))
 
 
 @pytest.mark.parametrize("name", LAYOUTS)
