@@ -402,7 +402,8 @@ def _names_in_stack(lines: Sequence[Line], height: float) -> tuple[list[Column],
             # Apart, "Paid" and "in" would each name a column, and the wrong one.
             is_pair = bool(pieces) and (
                 columns.is_split_name(pieces[-1][-1].text, word.text)
-                or columns.column_role(" ".join(w.text for w in (*pieces[-1], word))) is not None
+                or columns.column_role(" ".join(w.text for w in (*pieces[-1], word)))
+                in {columns.DATE, columns.VALUE_DATE}
             )
             if pieces and word.x0 - pieces[-1][-1].x1 <= (1.5 if is_pair else 0.7) * height:
                 pieces[-1].append(word)
