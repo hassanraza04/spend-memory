@@ -147,8 +147,9 @@ def test_import_explains_an_unrecognised_pdf(tmp_path: Path) -> None:
     assert response.status_code == 422
     assert response.json() == {
         "error": {
-            "code": "unsupported",
-            "message": "This statement layout is not supported yet.",
+            "code": "no_transaction_table",
+            "message": "We could not find a transaction table with a date and amount "
+            "column in this file.",
             "details": [],
         }
     }
