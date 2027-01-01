@@ -15,48 +15,77 @@ DEBIT, CREDIT, AMOUNT, BALANCE = "debit", "credit", "amount", "balance"
 CURRENCY, ACCOUNT, STATUS, IGNORED = "currency", "account", "status", "ignored"
 NUMERIC = (DEBIT, CREDIT, AMOUNT, BALANCE)
 
+# "Payments" means money out on an account and money in on a card, so its meaning
+# is settled by the columns beside it.
+PAYMENTS = "payments"
+UNKNOWN = "unknown"
+
+# Spellings are reduced to one form first, so each name is listed once.
+_WORDS = {
+    "amt": "amount", "amnt": "amount", "bal": "balance", "tran": "transaction",
+    "trans": "transaction", "txn": "transaction", "trx": "transaction",
+    "trn": "transaction", "transactions": "transaction", "dt": "date",
+    "desc": "description", "descriptions": "description", "detail": "details",
+    "particular": "particulars", "remark": "remarks", "chq": "cheque", "check": "cheque",
+    "chk": "cheque", "cheques": "cheque", "checks": "cheque", "num": "number",
+    "no": "number", "nr": "number", "ref": "reference", "val": "value",
+    "debits": "debit", "credits": "credit", "withdrawals": "withdrawal",
+    "withdrawl": "withdrawal", "wdl": "withdrawal", "deposits": "deposit",
+    "dep": "deposit", "charges": "charge", "receipts": "receipt", "dr": "dr", "cr": "cr",
+    "curr": "currency", "ccy": "currency", "acct": "account", "acc": "account",
+    "sr": "serial", "sno": "serial", "posted": "posting", "post": "posting",
+    "amounts": "amount", "lodgements": "lodgement", "fees": "fee",
+}  # fmt: skip
+
 _NAMES = {
-    DATE: """date|transaction date|trans date|txn date|tran date|trx date|trn date|posting date|
-        posted date|post date|booking date|entry date|date of transaction|transaction on|
-        date posted|posted on|completed date|created on|process date|processing date|
-        date and time|date time|transaction date and time|sale date|trade date""",
-    VALUE_DATE: "value date|value dt|val date|effective date|started date|value",
+    DATE: """date|transaction date|posting date|posting|booking date|booked|entry date|
+        date of transaction|date of entry|transaction on|date posting|posting on|
+        completed date|created on|process date|processing date|date and time|date time|
+        transaction date and time|sale date|trade date|operation date""",
+    VALUE_DATE: "value date|effective date|effective|started date|value",
     DESCRIPTION: """description|particulars|narration|narrative|details|transaction details|
-        transaction description|transaction|transactions|remarks|memo|payee|merchant|
-        merchant name|description of transaction|details of transaction|transaction particulars|
+        transaction description|transaction|remarks|memo|payee|merchant|merchant name|
+        description of transaction|details of transaction|transaction particulars|
         payment details|payment type and details|transaction narration|name|counter party|
-        transaction remarks|description details|activity|transaction information""",
-    REFERENCE: """reference|ref|ref no|reference no|reference number|cheque|cheque no|
-        cheque number|chq no|chq|check|check no|check number|chq ref no|cheque ref no|
-        instrument no|instrument|inst no|transaction id|transaction no|transaction reference|
-        trans ref|doc no|document no|voucher no|sr no|s no|serial no|sno|sr|no|branch|
-        branch code|ref chq no|stan|tid|id|auth code|transaction number""",
+        counterparty|beneficiary|transaction remarks|description details|activity|text|
+        transaction information|transaction text|transaction narrative|reference details""",
+    REFERENCE: """reference|reference number|cheque|cheque number|cheque reference number|
+        cheque reference|instrument number|instrument|inst number|transaction id|
+        transaction number|transaction reference|doc number|document number|voucher number|
+        serial number|serial|number|branch|branch code|branch name|reference cheque number|
+        stan|tid|id|auth code|s number|code|transaction code""",
     KIND: """type|transaction type|dr cr|cr dr|debit credit|d c|c d|indicator|drcr|crdr|
         debit credit indicator|credit debit indicator|direction""",
-    DEBIT: """debit|debits|debit amount|withdrawal|withdrawals|withdrawal amt|
-        withdrawal amount|withdrawals amount|paid out|money out|dr|dr amount|amount debited|
-        debited|payments out|debit amt|spent|debit transactions|outflow|withdrawn|charges""",
-    CREDIT: """credit|credits|credit amount|deposit|deposits|deposit amt|deposit amount|
-        paid in|money in|cr|cr amount|amount credited|credited|payments in|credit amt|
-        receipts|lodgement|lodgements|credit transactions|inflow|deposited""",
-    AMOUNT: """amount|transaction amount|amt|net amount|billing amount|billed amount|
-        amount in account currency|settlement amount|local amount|gross amount|
-        total amount|transaction amt""",
+    DEBIT: """debit|debit amount|withdrawal|withdrawal amount|paid out|money out|dr|
+        dr amount|amount debited|debited|payments out|amount withdrawn|spent|
+        debit transaction|outflow|withdrawn|charge|subtractions|amount out|out|paid|
+        purchases|money sent|sent""",
+    CREDIT: """credit|credit amount|deposit|deposit amount|paid in|money in|cr|cr amount|
+        amount credited|credited|payments in|amount deposited|receipt|lodgement|
+        credit transaction|inflow|deposited|additions|amount in|in|received|
+        money received""",
+    PAYMENTS: "payments|payment|payment amount",
+    AMOUNT: """amount|transaction amount|net amount|billing amount|billed amount|
+        amount in account currency|settlement amount|local amount|gross amount|total amount""",
     BALANCE: """balance|running balance|closing balance|available balance|account balance|
-        ledger balance|balance amount|balance after|balance amt|outstanding balance|
-        current balance|book balance""",
-    CURRENCY: "currency|ccy|curr|account currency|currency code",
-    ACCOUNT: "account|account number|account no|account id|iban|a c no|card number|card no",
+        ledger balance|balance amount|balance after|balance after transaction|
+        outstanding balance|current balance|book balance|new balance|end balance""",
+    CURRENCY: "currency|account currency|currency code",
+    ACCOUNT: "account|account number|account id|iban|a c number|card number",
     STATUS: "status|state|transaction status",
     IGNORED: """original amount|foreign amount|foreign currency amount|original currency|
-        foreign currency|fee|fees|fee amount|vat|exchange rate|fx rate|rate|time|
-        category|notes|sort code|product|location|city|country|check or slip|emoji|address|
-        amount foreign|tags|receipt|local currency|notes and tags|category split""",
+        foreign currency|fee|fee amount|vat|tax|exchange rate|fx rate|rate|time|category|notes|
+        sort code|product|location|city|country|cheque or slip|emoji|address|
+        amount foreign|tags|local currency|notes and tags|category split""",
 }
+
+
+def _reduce(name: str) -> str:
+    return " ".join(_WORDS.get(word, word) for word in name.split())
+
+
 VOCABULARY: dict[str, str] = {
-    re.sub(r"\s+", " ", name).strip(): role
-    for role, names in _NAMES.items()
-    for name in names.split("|")
+    _reduce(name): role for role, names in _NAMES.items() for name in names.split("|")
 }
 LONGEST_NAME = max(len(name.split()) for name in VOCABULARY)
 
@@ -70,12 +99,39 @@ _UNIT = re.compile(
 def normalize_name(text: str) -> str:
     lowered = text.lower().replace("&", " and ")
     lowered = re.sub(r"[^a-z£€$₹₨ ]+", " ", lowered)
-    return re.sub(r"\s+", " ", lowered).strip()
+    return _reduce(lowered)
 
 
-def column_role(text: str) -> str | None:
+_HEADER_WORDS = {word for name in VOCABULARY for word in name.split()} | {"total", "this"}
+_KEYWORDS = (
+    (r"balance", BALANCE),
+    (r"withdraw|debit|paid out|money out|\bdr\b", DEBIT),
+    (r"deposit|credit|paid in|money in|\bcr\b", CREDIT),
+    (r"value date", VALUE_DATE),
+    (r"\bdate\b", DATE),
+    (r"cheque|reference", REFERENCE),
+    (r"amount", AMOUNT),
+    (r"description|particulars|narration|details", DESCRIPTION),
+)
+
+
+def column_role(text: str, *, is_whole_cell: bool = False) -> str | None:
+    """Name the column a heading describes.
+
+    A whole cell may combine familiar words in a new order. Words picked out of a
+    line may not, because they could straddle two columns.
+    """
     name = normalize_name(text)
-    if name in VOCABULARY:
-        return VOCABULARY[name]
     bare = re.sub(r"\s+", " ", _UNIT.sub(" ", name)).strip()
-    return VOCABULARY.get(bare) if bare else None
+    role = VOCABULARY.get(name) or VOCABULARY.get(bare)
+    if role is None and is_whole_cell and bare and set(bare.split()) <= _HEADER_WORDS:
+        roles = [role for pattern, role in _KEYWORDS if re.search(pattern, bare)]
+        if DEBIT in roles and CREDIT in roles:
+            return None
+        return roles[0] if roles else None
+    return role
+
+
+def settle_payments(roles: list[str]) -> list[str]:
+    meaning = CREDIT if DEBIT in roles else DEBIT
+    return [meaning if role == PAYMENTS else role for role in roles]

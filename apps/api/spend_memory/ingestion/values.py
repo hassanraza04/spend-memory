@@ -93,6 +93,7 @@ def parse_amount(text: str, *, decimals: int = 2, scanned: bool = False) -> Amou
     if scanned:
         # Speckle beside a number reads as punctuation.
         rest = re.sub(r"[~*_:;=]", "", rest).strip(" .,")
+        rest = re.sub(r"[.,]{2,}", ".", rest)
     signs: list[int] = []
     if mark := _MARK.search(rest):
         signs.append(1 if mark.group(1).upper().startswith("C") else -1)
@@ -197,8 +198,17 @@ _DATES_IN_TEXT = re.compile(
 )
 
 
+def is_month(text: str) -> bool:
+    return re.fullmatch(_MONTH.replace("?P<month>", "?:"), text, re.IGNORECASE) is not None
+
+
 def looks_like_date(text: str) -> bool:
     return any(_possible(parts) for parts in _matches(text))
+
+
+def clean_scanned_date(text: str) -> str:
+    """Repair a day whose zero was read as the letter O, or as both."""
+    return re.sub(r"\A[OoQ0]+(?=\d)", "0", text) if re.match(r"[OoQ]", text) else text
 
 
 def _matches(text: str) -> Iterable[dict[str, str | None]]:
@@ -316,8 +326,10 @@ _LABELLED = re.compile(
 )
 _LABELLED_BEFORE = re.compile(rf"\b({_ISO_CODES})\b\s*(?:ACCOUNT|CURRENCY)\b")
 _IBAN = re.compile(r"\b([A-Z]{2})\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?\b")
+# A scan can space an IBAN wrongly, but its label and country code still show.
+_LABELLED_IBAN = re.compile(r"\bIBAN\W*(?:(?:NO|NUMBER)\b\W*)?([A-Z]{2}) ?\d{2}")
 _BRACKETED = re.compile(rf"[(\[]\s*({_ISO_CODES})\s*[)\]]")
-_WITH_NUMBER = re.compile(rf"\b({_ISO_CODES})\s*[-+(]?\d[\d,.]*")
+_ROW_AMOUNT = re.compile(r"\d[.,]\d{2,3}\b")
 
 
 def currency_from_token(text: str) -> str | None:
@@ -329,25 +341,30 @@ def currency_from_token(text: str) -> str | None:
 
 
 def find_currency(text: str) -> str | None:
-    """Find the account currency, trusting explicit labels over weaker hints."""
-    upper = text.upper()
+    """Find the account currency, trusting explicit labels over weaker hints.
+
+    Rows name merchants, places and foreign amounts, so only the wording around
+    the table counts, unless nearly every row prints the same currency.
+    """
+    lines = text.upper().splitlines()
+    rows = [line for line in lines if _ROW_AMOUNT.search(line)]
+    around = "\n".join(line for line in lines if not _ROW_AMOUNT.search(line))
     for pattern in (_LABELLED, _LABELLED_BEFORE, _BRACKETED):
-        if match := pattern.search(upper):
+        if match := pattern.search(around):
             return match.group(1)
-    for match in _IBAN.finditer(upper):
+    for match in (*_LABELLED_IBAN.finditer(around), *_IBAN.finditer(around)):
         if currency := _IBAN_CURRENCY.get(match.group(1)):
             return currency
     for pattern, currency in _COUNTRY_HINTS:
-        if re.search(pattern, upper):
+        if re.search(pattern, around):
             return currency
-    counts: dict[str, int] = {}
-    for code in _WITH_NUMBER.findall(upper):
-        counts[code] = counts.get(code, 0) + 1
-    if counts:
-        return max(counts, key=lambda code: counts[code])
-    if re.search(r"\b(?:DHS?|AED)\b\.?\s*\d|\(DHS?\.?\)", upper):
+    if re.search(r"\(DHS?\.?\)", around):
         return "AED"
-    for symbol in sorted(_SYMBOLS, key=len, reverse=True):
-        if symbol in upper:
-            return _SYMBOLS[symbol]
+    if codes := set(re.findall(rf"\b({_ISO_CODES})\b", around)) - {"TRY"}:
+        return codes.pop() if len(codes) == 1 else None
+    for count, places in ((1, [around]), (0.6 * len(rows), rows)):
+        for name in (*sorted(CURRENCIES - {"TRY"}), "DHS", "DH", *sorted(_SYMBOLS, key=len, reverse=True)):
+            pattern = rf"\b{name}\b" if name.isalpha() else re.escape(name)
+            if count and sum(bool(re.search(pattern, place)) for place in places) >= count:
+                return currency_from_token(name)
     return None

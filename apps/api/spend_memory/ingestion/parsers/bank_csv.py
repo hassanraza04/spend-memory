@@ -65,7 +65,8 @@ class BankCsvParser:
 
 def _find_header(records: Sequence[_Record]) -> tuple[int, list[str | None]] | None:
     for index, (_, cells) in enumerate(records[:_MAX_PREAMBLE_RECORDS]):
-        roles = [columns.column_role(cell) for cell in cells]
+        roles = [columns.column_role(cell, is_whole_cell=True) for cell in cells]
+        roles = columns.settle_payments(roles)
         if columns.DATE not in roles and columns.VALUE_DATE in roles:
             roles[roles.index(columns.VALUE_DATE)] = columns.DATE
         if columns.DATE in roles and {columns.AMOUNT, columns.DEBIT, columns.CREDIT} & set(roles):
