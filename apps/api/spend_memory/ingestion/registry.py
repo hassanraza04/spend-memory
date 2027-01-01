@@ -34,6 +34,15 @@ class ParserErrorCode(str, Enum):
     TIME_LIMIT = "time_limit"
     TRANSACTION_LIMIT = "transaction_limit"
     RESOURCE_LIMIT = "resource_limit"
+    NO_TABLE = "no_transaction_table"
+    NO_TRANSACTIONS = "no_transactions"
+    ROWS_UNREADABLE = "rows_unreadable"
+    CURRENCY_NOT_FOUND = "currency_not_found"
+    DIRECTION_NOT_FOUND = "direction_not_found"
+    YEAR_NOT_FOUND = "year_not_found"
+    SCAN_UNREADABLE = "scan_unreadable"
+    SCAN_TOO_LONG = "scan_too_long"
+    OCR_UNAVAILABLE = "ocr_unavailable"
 
 
 class StatementParserError(Exception):
@@ -57,6 +66,13 @@ class ParserRegistry:
 
     def register(self, parser: StatementParser) -> None:
         self._parsers.append(parser)
+
+    def with_currency(self, currency: str) -> ParserRegistry:
+        """Return a registry whose general parsers assume this currency."""
+        return ParserRegistry(
+            parser.with_currency(currency) if hasattr(parser, "with_currency") else parser
+            for parser in self._parsers
+        )
 
     def _select_for_isolated_worker(
         self,

@@ -1,0 +1,136 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+
+import fitz
+
+from spend_memory.ingestion.base import ParsedRawTransaction, ParserCapabilities
+from spend_memory.ingestion.ocr import (
+    OcrError,
+    OcrErrorCode,
+    _read_scanned_pages_in_worker,
+)
+from spend_memory.ingestion.registry import ParserErrorCode, StatementParserError
+from spend_memory.ingestion.statement import build_transactions
+from spend_memory.ingestion.table import Page, Word, group_lines, read_tables
+
+_OCR_ERRORS = {
+    OcrErrorCode.TIMEOUT: ParserErrorCode.TIME_LIMIT,
+    OcrErrorCode.PAGE_LIMIT: ParserErrorCode.SCAN_TOO_LONG,
+    OcrErrorCode.ENGINE: ParserErrorCode.OCR_UNAVAILABLE,
+}
+_MIN_TEXT_WORDS = 12
+_MIN_READABLE_SHARE = 0.85
+
+
+@dataclass(frozen=True)
+class StatementTablePdfParser:
+    """Read any statement PDF that prints its transactions as a table."""
+
+    currency: str | None = None
+    parser_id = "statement-table-pdf"
+    capabilities = ParserCapabilities(True, True, True, True, True)
+
+    @property
+    def version(self) -> str:
+        return f"1.0+{self.currency}" if self.currency else "1.0"
+
+    def with_currency(self, currency: str) -> StatementTablePdfParser:
+        return replace(self, currency=currency)
+
+    def can_parse(self, document: bytes, filename: str) -> float:
+        return 0.5 if document.startswith(b"%PDF-") else 0.0
+
+    def parse(self, document: bytes) -> list[ParsedRawTransaction]:
+        try:
+            with fitz.open(stream=document, filetype="pdf") as pdf:
+                if pdf.needs_pass:
+                    raise StatementParserError(ParserErrorCode.ENCRYPTED)
+                return self._parse_pdf(pdf)
+        except OcrError as error:
+            code = _OCR_ERRORS.get(error.code, ParserErrorCode.MALFORMED)
+            raise StatementParserError(code) from None
+        except (fitz.FileDataError, RuntimeError, ValueError):
+            raise StatementParserError(ParserErrorCode.MALFORMED) from None
+
+    def _parse_pdf(self, pdf: fitz.Document) -> list[ParsedRawTransaction]:
+        pages = [_text_page(page) for page in pdf]
+        unreadable = [
+            index for index, page in enumerate(pages) if not _has_usable_text(page)
+        ]
+        if unreadable:
+            _scan(pdf, pages, unreadable)
+        rows = read_tables(pages).rows
+        pictures = [
+            index
+            for index, page in enumerate(pages)
+            if not page.scanned and _is_picture(pdf[index])
+        ]
+        if not rows and pictures:
+            # Some scans carry a broken text layer, so read the picture instead.
+            _scan(pdf, pages, pictures)
+            rows = read_tables(pages).rows
+        scanned = any(page.scanned for page in pages)
+        if not rows:
+            if scanned and sum(len(page.words) for page in pages) < _MIN_TEXT_WORDS:
+                raise StatementParserError(ParserErrorCode.SCAN_UNREADABLE)
+            raise StatementParserError(ParserErrorCode.NO_TABLE)
+        return build_transactions(
+            rows,
+            context="\n".join(
+                line.text for page in pages for line in group_lines(page.words)
+            ),
+            method="ocr:tesseract" if scanned else "embedded_text",
+            currency=self.currency,
+            scanned=scanned,
+        )
+
+
+def _text_page(page: fitz.Page) -> Page:
+    words = []
+    for x0, y0, x1, y1, text, *_ in page.get_text("words"):
+        box = fitz.Rect(x0, y0, x1, y1) * page.rotation_matrix
+        box.normalize()
+        words.append(Word(box.x0, box.y0, box.x1, box.y1, text))
+    return Page(page.number + 1, tuple(words))
+
+
+def _has_usable_text(page: Page) -> bool:
+    """Blank, watermark-only and wrongly encoded text layers all need OCR."""
+    if len(page.words) < _MIN_TEXT_WORDS:
+        return False
+    text = "".join(word.text for word in page.words)
+    readable = sum(character.isprintable() and character != "\ufffd" and not (
+        "\ue000" <= character <= "\uf8ff"
+    ) for character in text)
+    return readable >= _MIN_READABLE_SHARE * len(text)
+
+
+def _is_picture(page: fitz.Page) -> bool:
+    area = page.rect.width * page.rect.height
+    return any(
+        fitz.Rect(image["bbox"]).get_area() >= 0.5 * area
+        for image in page.get_image_info()
+    )
+
+
+def _scan(pdf: fitz.Document, pages: list[Page], indexes: list[int]) -> None:
+    # A short closing page of plain text has nothing for OCR to add.
+    indexes = [
+        index
+        for index in indexes
+        if pdf[index].get_image_info() or not pages[index].words or not _is_plain(pages[index])
+    ]
+    for index, words in _read_scanned_pages_in_worker(pdf, indexes).items():
+        pages[index] = Page(
+            index + 1,
+            tuple(
+                Word(word.x0, word.y0, word.x1, word.y1, word.text, word.confidence)
+                for word in words
+            ),
+            scanned=True,
+        )
+
+
+def _is_plain(page: Page) -> bool:
+    return all(character.isprintable() for word in page.words for character in word.text)
