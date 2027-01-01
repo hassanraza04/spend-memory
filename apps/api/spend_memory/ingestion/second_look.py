@@ -35,6 +35,9 @@ _GUESS = 0.3
 _FIGURE = re.compile(r"(?P<before>\D*)(?P<number>\d[\d.,']*[.,]\d{2,3})(?P<after>\D*)\Z")
 # An amount on a statement that prints no cents.
 _WHOLE = re.compile(r"\D*(?P<number>\d{1,3}(?:[.,']\d{3})*|\d{4,7})\D*\Z")
+_LOCAL_UNIT = re.compile(
+    r"\W*(?:Rs\.?|Dhs?\.?|(?:US|HK|CA|AU|NZ|SG|A|C|S)\$)\s*(?=[\d(+\-−–—])", re.IGNORECASE
+)
 _MINUS = re.compile(r"[-−–—~_(]")
 # Tesseract drops what is not listed, and a 5 or 8 that looks like $ must not vanish.
 _FIGURE_CHARACTERS = "0123456789.,-+()$"
@@ -130,6 +133,17 @@ def look_again(
     for cell, word in changed.items():
         if word and not cell.words and any(_covers(word, other) for other in settled):
             changed[cell] = None  # The same print, already read in place of a smudged word.
+    if date_bands:
+        # A number among the dates that never read as a date, such as a lone day.
+        unconfirmed = {
+            index for cell in dated if not changed[cell] for index in cell.words
+        }
+        words = [
+            replace(word, confidence=min(word.confidence, _DOUBTFUL))
+            if index in unconfirmed and re.search(r"\d", word.text)
+            else word
+            for index, word in enumerate(words)
+        ]
     final = [word for word in changed.values() if word]
     replaced |= {
         index
@@ -200,11 +214,21 @@ def _cells(
         group: list[int] = []
         for index in sorted(line, key=lambda item: words[item].x0):
             if group and words[index].x0 - max(words[item].x1 for item in group) > 0.8 * height:
-                cells.append(_cell(words, group))
+                cells += _without_date(words, group)
                 group = []
             group.append(index)
-        cells.append(_cell(words, group))
+        cells += _without_date(words, group)
     return _with_whole_dates(cells, height)
+
+
+def _without_date(words: Sequence[OcrWord], group: Sequence[int]) -> list[_Cell]:
+    """Cut a date off the description that is printed close behind it."""
+    for size in range(min(4, len(group) - 1), 0, -1):
+        if _date(" ".join(words[index].text for index in group[:size])) and not is_month(
+            words[group[size]].text
+        ):
+            return [_cell(words, group[:size]), _cell(words, group[size:])]
+    return [_cell(words, group)]
 
 
 def _with_whole_dates(cells: Sequence[_Cell], height: float) -> list[_Cell]:
@@ -405,6 +429,8 @@ def _is_figure(text: str, decimals: int) -> bool:
 
 def _unit(text: str) -> str:
     """A currency printed before the amount, which must never get lost."""
+    if match := _LOCAL_UNIT.match(text):
+        return match.group()
     match = re.match(r"\W*([A-Za-z]{2,3})\.?\s*(?=[\d(+\-−–—])", text)
     return match.group() if match and is_currency_unit(match[1]) else ""
 
@@ -483,7 +509,7 @@ def _unit_and_mark(text: str) -> tuple[str | None, str]:
         re.sub(r"[^A-Za-z]", "", part).upper()
         for part in re.match(r"(\D*).*?(\D*)\Z", text[len(unit) :], re.DOTALL).groups()
     )
-    currency = currency_from_token(unit) if unit else None
+    currency = currency_from_token(unit) or re.sub(r"[\W_]", "", unit).upper() if unit else None
     if after and is_currency_unit(after):
         currency, after = currency_from_token(after), ""
     return currency, after if not before and after in {"", "CR", "DR"} else "?"
@@ -554,10 +580,8 @@ def _settle_date(cell: _Cell, others: Sequence[str]) -> OcrWord | None:
     dates = [_date(text) for text in texts]
     known = [item for item in dates if item]
     if not known:
-        if cell.words:
-            return _word(cell, cell.text, min(cell.confidence, _DOUBTFUL)) if re.search(r"\d", cell.text) else None
         # Leave a mark, so that the row is not taken to have no date of its own.
-        return _word(cell, UNREAD, 0.0)
+        return None if cell.words else _word(cell, UNREAD, 0.0)
     value, votes = Counter(known).most_common(1)[0]
     chosen = 0 if dates[0] and votes < 2 else dates.index(value)
     if votes >= (3 if votes < len(known) else 2) and dates[0] in {None, value}:
