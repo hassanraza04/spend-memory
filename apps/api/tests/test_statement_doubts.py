@@ -394,6 +394,50 @@ def test_ordinary_accounts_are_trusted() -> None:
 
 
 @pytest.mark.parametrize(
+    ("names", "cells"),
+    [
+        ("Foreign Amount,Currency,Amount (AED)", "-100,USD,-367.30"),
+        ("Original Amount,Currency,Amount (AED)", "-100,USD,-367.30"),
+        ("Foreign Amount,Currency,Debit (AED),Credit (AED)", "100,USD,367.30,"),
+        ("Amount,Currency,Amount (AED)", "-100,USD,-367.30"),
+    ],
+)
+def test_the_currency_in_the_amount_heading_wins(names: str, cells: str) -> None:
+    assert _csv(f"Date,Description,{names}\n13/01/2026,AMZN,{cells}") == [("-36730", "AED", False)]
+
+
+@pytest.mark.parametrize("name", ["Transaction Currency", "Currency"])
+def test_a_currency_column_that_disagrees_with_the_heading_is_held(name: str) -> None:
+    text = f"Date,Description,{name},Amount (AED)\n13/01/2026,AMZN,USD,-367.30"
+    assert _csv(text) == [("-36730", "AED", True)]
+
+
+def test_an_account_and_a_transaction_currency_that_differ_are_held() -> None:
+    read = _csv(
+        "Date,Description,Account Currency,Amount,Transaction Currency\n"
+        "13/01/2026,SHOP,AED,-5.00,AED\n"
+        "14/01/2026,AMZN,AED,-6.00,USD\n"
+    )
+    assert read == [("-500", "AED", False), ("-600", "AED", True)]
+
+
+def test_the_currency_in_a_pdf_amount_heading_wins() -> None:
+    document = _pdf(
+        "Statement 01/01/2026 to 31/01/2026",
+        ("Date", "Description", "Foreign Amount", "Currency", "Amount (AED)"),
+        ("13/01/2026", "AMZN", "-100.00", "USD", "-367.30"),
+        ("14/01/2026", "NOON", "", "", "-20.00"),
+    )
+    assert _money(document) == [
+        ("-36730", "AED", False), ("-2000", "AED", False),
+    ]  # fmt: skip
+
+
+def test_a_us_dollar_heading_is_an_amount() -> None:
+    assert _csv("Date,Description,Amount (US$)\n13/01/2026,AMZN,-5.00") == [("-500", "USD", False)]
+
+
+@pytest.mark.parametrize(
     ("text", "currency"),
     [
         ("Habib Bank Pakistan\nTransactions in USD incur a 3% fee", None),
@@ -409,6 +453,42 @@ def test_ordinary_accounts_are_trusted() -> None:
 )
 def test_wording_that_conflicts_names_no_currency(text: str, currency: str | None) -> None:
     assert find_currency(text) == currency
+
+
+def test_domestic_rows_of_a_card_with_two_amount_columns_are_kept() -> None:
+    document = _pdf(
+        "Credit Card Statement 01/01/2026 to 31/01/2026",
+        ("Date", "Description", "Transaction Amount", "Amount in AED"),
+        ("13/01/2026", "AMZN", "100.00 USD", "367.30"),
+        ("14/01/2026", "CARREFOUR", "", "45.00"),
+        ("15/01/2026", "LULU", "", "25.00"),
+        ("16/01/2026", "PAYMENT RECEIVED", "", "-90.00"),
+        places=(40, 110, 290, 430),
+    )
+    assert _money(document) == [
+        ("-36730", "AED", False), ("-4500", "AED", False),
+        ("-2500", "AED", False), ("9000", "AED", False),
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        (("16/01/2026", "PROFIT RATE CHANGED", ""), ("", "Available limit", "45,000.00")),
+        (("", "Credit limit", "45,000.00"), ("31/01/2026", "Next statement date", "")),
+    ],
+)
+def test_a_dated_line_without_an_amount_does_not_vouch_for_a_summary(
+    summary: tuple[Line, ...],
+) -> None:
+    document = _pdf(
+        PERIOD,
+        ("Date", "Description", "Amount"),
+        ("14/01/2026", "SHOP", "-45.00"),
+        ("15/01/2026", "LULU", "-25.00"),
+        *summary,
+    )
+    assert [row[3] for row in _read(document)] == [False, False, True]
 
 
 @pytest.mark.parametrize(
@@ -443,6 +523,17 @@ def test_a_sign_against_the_dr_or_cr_mark_is_held() -> None:
     assert [(amount, held) for amount, _, held in read] == [
         ("-5000", False), ("600", True), ("-900", False), ("-9000", True), ("90000", False),
     ]  # fmt: skip
+
+
+def test_money_in_the_notes_column_holds_the_row() -> None:
+    read = _csv(
+        "Date,Description,Amount,Notes\n"
+        "13/01/2026,SHOP,-5.00,lunch\n"
+        "14/01/2026,SHOP,12,-7.00\n"
+        "15/01/2026,LULU,-9.00,\n",
+        "AED",
+    )
+    assert [held for *_, held in read] == [False, True, False]
 
 
 def test_month_first_dates_known_only_from_their_order_are_held() -> None:

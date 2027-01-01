@@ -22,6 +22,7 @@ from spend_memory.ingestion.statement import (
 )
 from spend_memory.ingestion.values import (
     clean_scanned_date,
+    currency_from_token,
     is_currency_unit,
     is_month,
     looks_like_date,
@@ -69,6 +70,7 @@ class Column:
     role: str
     x0: float
     x1: float
+    title: str = ""
 
 
 @dataclass(frozen=True)
@@ -79,7 +81,7 @@ class _Header:
     coverage: float = 1.0
     named_words: int = 0
     dates_aligned: bool = False
-    has_rival_amounts: bool = False
+    currency: str | None = None  # the one its amount columns are headed with
 
     @property
     def useful(self) -> int:
@@ -152,6 +154,7 @@ def read_tables(pages: Sequence[Page]) -> TableResult:
                 found = _in_section(_read_body(body, header, page), section)
                 if not page.scanned:
                     _carry_date(rows, found)
+                _name_currency(found, header)
                 rows.extend(found)
             if next_header is not None:
                 if header is None and start == 0:
@@ -165,6 +168,14 @@ def read_tables(pages: Sequence[Page]) -> TableResult:
     if not rows:
         rows = _read_without_header(pages, repeated)
     return TableResult(tuple(rows), found_header)
+
+
+def _name_currency(rows: Sequence[TableRow], header: _Header) -> None:
+    """A currency in the heading of the amounts wins over one printed in the row."""
+    for row in rows:
+        if header.currency:
+            row.is_disputed = currency_from_token(row.currency) not in {None, header.currency}
+            row.currency = header.currency
 
 
 def _read_earlier(
@@ -320,8 +331,15 @@ def _header_from(lines: Sequence[Line], first_line: int) -> _Header | None:
         first_line + len(lines) - 1,
         named / len(words),
         named,
-        has_rival_amounts=roles[columns.AMOUNT] > 1,
+        currency=_heading_currency(found),
     )
+
+
+def _heading_currency(found: Sequence[Column]) -> str | None:
+    named = {
+        columns.named_currency(column.title) for column in found if column.role in _AMOUNTS
+    } - {None}
+    return named.pop() if len(named) == 1 else None
 
 
 def _has_values(line: Line) -> bool:
@@ -344,7 +362,8 @@ def _names_in_line(words: Sequence[Word], height: float) -> tuple[list[Column], 
                 continue
             role = columns.column_role(" ".join(word.text for word in group))
             if role is not None:
-                found.append(Column(role, group[0].x0, group[-1].x1))
+                title = " ".join(word.text for word in group)
+                found.append(Column(role, group[0].x0, group[-1].x1, title))
                 named += size
                 index += size
                 break
@@ -352,6 +371,7 @@ def _names_in_line(words: Sequence[Word], height: float) -> tuple[list[Column], 
             # Units like "(AED)" belong to the name on their left.
             if found and is_currency_unit(words[index].text):
                 named += 1
+                found[-1] = replace(found[-1], title=f"{found[-1].title} {words[index].text}")
             else:
                 found.append(Column(columns.UNKNOWN, words[index].x0, words[index].x1))
             index += 1
@@ -385,12 +405,11 @@ def _names_in_stack(lines: Sequence[Line], height: float) -> tuple[list[Column],
     found: list[Column] = []
     named = 0
     for cell in sorted(cells, key=lambda item: min(word.x0 for word in item)):
-        role = columns.column_role(
-            " ".join(word.text for word in cell), is_whole_cell=True
-        )
+        title = " ".join(word.text for word in cell)
+        role = columns.column_role(title, is_whole_cell=True)
         if role is not None:
             found.append(
-                Column(role, min(w.x0 for w in cell), max(w.x1 for w in cell))
+                Column(role, min(w.x0 for w in cell), max(w.x1 for w in cell), title)
             )
             named += len(cell)
         else:
@@ -415,7 +434,10 @@ def _split_names(words: list[Word]) -> list[list[Word]]:
 
 
 def _settle_meanings(found: list[Column]) -> list[Column]:
-    roles = columns.settle_roles([column.role for column in found])
+    roles = columns.settle_roles(
+        [column.role for column in found],
+        [columns.named_currency(column.title) for column in found],
+    )
     return [replace(column, role=role) for role, column in zip(roles, found, strict=True)]
 
 
@@ -588,7 +610,7 @@ def _read_named(lines: Sequence[Line], header: _Header, page: Page) -> list[Tabl
         return []
     tokenized = [_tokens(line.words, scanned=page.scanned) for line in lines]
     header = _align_dates(header, tokenized)
-    numeric = header.of(*columns.NUMERIC)
+    numeric = header.of(*columns.NUMERIC, *columns.OTHER_AMOUNTS)
     height = _text_height([word for line in lines for word in line.words])
     left_edge = min(column.x0 for column in numeric) - 2 * height
     bands = _number_bands(
@@ -619,9 +641,7 @@ def _read_named(lines: Sequence[Line], header: _Header, page: Page) -> list[Tabl
         if best is None or score > best[0]:
             best = (score, rows, placement)
     rows = [] if best is None else best[1]
-    if header.has_rival_amounts or best is not None and _is_side_unclear(
-        rows, best[2], header
-    ):
+    if best is not None and _is_side_unclear(rows, best[2], header):
         for row in rows:
             row.is_doubtful = True
     if page.scanned:
@@ -631,7 +651,9 @@ def _read_named(lines: Sequence[Line], header: _Header, page: Page) -> list[Tabl
             for row in undated:
                 row.date = ""
         return rows
-    return [row for row in rows if row.debit_or_credit() or row.balance]
+    return [
+        row for row in rows if row.debit_or_credit() or row.balance or row.has_other_amount
+    ]
 
 
 def _is_side_unclear(rows: Sequence[TableRow], placement: _Placement, header: _Header) -> bool:
@@ -840,7 +862,9 @@ def _text_role(token: _Token, header: _Header) -> str:
             return columns.VALUE_DATE
     ordered = sorted(header.columns, key=lambda column: column.x0)
     for index, column in enumerate(ordered):
-        if column.role in {columns.DESCRIPTION, columns.DATE, *columns.NUMERIC}:
+        if column.role in {
+            columns.DESCRIPTION, columns.DATE, *columns.NUMERIC, *columns.OTHER_AMOUNTS
+        }:  # fmt: skip
             continue
         following = ordered[index + 1].x0 if index + 1 < len(ordered) else float("inf")
         slack = 0.15 * (column.x1 - column.x0)
@@ -855,6 +879,7 @@ def _text_role(token: _Token, header: _Header) -> str:
 def _assemble(lines: Sequence[_ReadLine], page_number: int, height: float) -> list[TableRow]:
     """Join wrapped lines to the row they belong to."""
     anchors: list[tuple[int, TableRow]] = []
+    borrowed: list[TableRow] = []
     for index, line in enumerate(lines):
         cells = line.cells
         description = cells.get(columns.DESCRIPTION, "")
@@ -879,6 +904,7 @@ def _assemble(lines: Sequence[_ReadLine], page_number: int, height: float) -> li
                 previous.kind = previous.kind or cells.get(columns.KIND, "")
                 previous.confidence = min(previous.confidence, line.confidence)
                 _append(previous, line)
+                borrowed.append(previous)
             elif previous.date:
                 # Some banks print a date once for all of that day's rows.
                 row = _row(line, page_number)
@@ -892,10 +918,16 @@ def _assemble(lines: Sequence[_ReadLine], page_number: int, height: float) -> li
             anchors.append((index, row))
     _attach_wrapped_text(lines, anchors, height)
     rows = [row for _, row in anchors]
+    if len(borrowed) * 2 <= len(rows):
+        # Elsewhere the amount is on the line with the date, so this one may be a summary.
+        for row in borrowed:
+            row.is_doubtful = True
     for row in reversed(rows):
         if not row.date_is_carried:
-            break
-        # Nothing dated follows, so this may be a summary printed below the table.
+            if row.debit_or_credit():
+                break
+            continue
+        # No dated amount follows, so this may be a summary printed below the table.
         row.is_doubtful |= not (row.kind or row.has_value_date)
     for number, row in enumerate(rows, start=1):
         row.row = number
@@ -904,19 +936,21 @@ def _assemble(lines: Sequence[_ReadLine], page_number: int, height: float) -> li
 
 def _row(line: _ReadLine, page_number: int) -> TableRow:
     cells = line.cells
+    amount, is_disputed = columns.pick_amount(cells)
     return TableRow(
         date=cells.get(columns.DATE, ""),
         description=cells.get(columns.DESCRIPTION, ""),
         debit=cells.get(columns.DEBIT, ""),
         credit=cells.get(columns.CREDIT, ""),
-        amount=cells.get(columns.AMOUNT, ""),
+        amount=amount,
         balance=cells.get(columns.BALANCE, ""),
         kind=cells.get(columns.KIND, ""),
         currency=cells.get(columns.CURRENCY, ""),
         page=page_number,
         source_text=line.text,
         confidence=line.confidence,
-        is_doubtful=line.has_second_amount,
+        is_doubtful=line.has_second_amount or is_disputed,
+        has_other_amount=columns.FOREIGN in cells,
         has_value_date=columns.VALUE_DATE in cells,
     )
 

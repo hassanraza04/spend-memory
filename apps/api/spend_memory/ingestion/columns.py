@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping, Sequence
+
+from spend_memory.ingestion.values import CURRENCIES, currency_from_token
 
 DATE, VALUE_DATE, DESCRIPTION, REFERENCE, KIND = (
     "date",
@@ -19,7 +22,11 @@ NUMERIC = (DEBIT, CREDIT, AMOUNT, BALANCE)
 # is settled by the columns beside it.
 PAYMENTS = "payments"
 # A card prints the foreign amount beside the one it billed, and only the second counts.
-BILLED, ORIGINAL_CURRENCY = "billed", "original_currency"
+BILLED, FOREIGN = "billed", "foreign"
+ACCOUNT_CURRENCY, ORIGINAL_CURRENCY = "account_currency", "original_currency"
+# Amount columns that lost to a better one, or to one that is no better.
+DISPLACED, RIVAL = "displaced", "rival"
+OTHER_AMOUNTS = (DISPLACED, RIVAL, FOREIGN)
 UNKNOWN = "unknown"
 
 # Spellings are reduced to one form first, so each name is listed once.
@@ -71,17 +78,19 @@ _NAMES = {
     BILLED: """billing amount|billed amount|amount billed|amount in account currency|
         account currency amount|settlement amount|settled amount|local amount|
         local currency amount""",
+    FOREIGN: """original amount|foreign amount|foreign currency amount|amount foreign|
+        amount in foreign currency|original currency amount""",
     ORIGINAL_CURRENCY: "transaction currency",
     BALANCE: """balance|running balance|closing balance|available balance|account balance|
         ledger balance|balance amount|balance after|balance after transaction|
         outstanding balance|current balance|book balance|new balance|end balance""",
-    CURRENCY: "currency|account currency|currency code",
+    CURRENCY: "currency|currency code",
+    ACCOUNT_CURRENCY: "account currency|billing currency|settlement currency",
     ACCOUNT: "account|account number|account id|iban|a c number|card number",
     STATUS: "status|state|transaction status",
-    IGNORED: """original amount|foreign amount|foreign currency amount|original currency|
-        foreign currency|fee|fee amount|vat|tax|exchange rate|fx rate|rate|time|category|notes|
+    IGNORED: """original currency|foreign currency|fee|fee amount|vat|tax|exchange rate|fx rate|rate|time|category|notes|
         sort code|product|location|city|country|cheque or slip|emoji|address|
-        amount foreign|tags|local currency|notes and tags|category split""",
+        tags|local currency|notes and tags|category split""",
 }
 
 
@@ -96,8 +105,8 @@ LONGEST_NAME = max(len(name.split()) for name in VOCABULARY)
 
 # Units such as "(AED)" or "in £" qualify a column name without changing it.
 _UNIT = re.compile(
-    r"\b(?:in )?(?:aed|pkr|inr|usd|gbp|eur|sar|qar|kwd|bhd|omr|dhs?|rs|lkr|bdt|sgd|aud|cad)\b"
-    r"|[£€$₹₨]",
+    rf"\b(?:in )?(?:{'|'.join(sorted(CURRENCIES)).lower()}|dhs?|rs)\b"
+    r"|(?:\b(?:us|a|c|s|hk|nz))?\$|[£€₹₨]",
 )
 
 
@@ -141,13 +150,51 @@ def is_split_name(left: str, right: str) -> bool:
     return normalize_name(left) in {"paid", "money"} and normalize_name(right) in {"in", "out"}
 
 
-def settle_roles(roles: list[str]) -> list[str]:
-    """Settle the names whose meaning depends on the columns beside them."""
+def named_currency(title: str) -> str | None:
+    """The currency a heading such as "Amount (AED)" gives its own unit in."""
+    found = {
+        currency
+        for word in re.split(r"[\s()\[\],/:]+", title)
+        if (currency := currency_from_token(word))
+    }
+    return found.pop() if len(found) == 1 else None
+
+
+def settle_roles(
+    roles: Sequence[str | None], currencies: Sequence[str | None]
+) -> list[str | None]:
+    """Settle the names whose meaning depends on the columns beside them.
+
+    One amount column is kept. It is the one that says it holds the billed amount, then
+    the one that names a currency, then the first.
+    """
+    settled = list(roles)
+    amounts = [index for index, role in enumerate(roles) if role in {AMOUNT, BILLED}]
+    billed = [index for index in amounts if roles[index] == BILLED]
+    in_currency = [index for index in amounts if currencies[index]]
+    best = billed or (in_currency if len(in_currency) == 1 else amounts)
+    for index in amounts:
+        settled[index] = RIVAL if index in best else DISPLACED
+    if best:
+        settled[best[0]] = AMOUNT
+    has_other_currency = FOREIGN in roles or DISPLACED in settled
     meanings = {
         PAYMENTS: CREDIT if DEBIT in roles else DEBIT,
-        BILLED: AMOUNT,
-        ORIGINAL_CURRENCY: CURRENCY,
+        ACCOUNT_CURRENCY: CURRENCY,
+        # Beside two amounts, a plain currency column may belong to either of them.
+        ORIGINAL_CURRENCY: IGNORED if has_other_currency else CURRENCY,
     }
-    if BILLED in roles and AMOUNT in roles:
-        meanings |= {AMOUNT: IGNORED, CURRENCY: IGNORED, ORIGINAL_CURRENCY: IGNORED}
-    return [meanings.get(role, role) for role in roles]
+    if has_other_currency and ORIGINAL_CURRENCY not in roles:
+        meanings[CURRENCY] = IGNORED
+    return [meanings.get(role, role) for role in settled]
+
+
+def pick_amount(cells: Mapping[str, str]) -> tuple[str, bool]:
+    """The row's single amount, and whether another column casts doubt on it."""
+    amount, rival = cells.get(AMOUNT, ""), cells.get(RIVAL, "")
+    if amount:
+        return amount, bool(rival) and rival != amount
+    if cells.get(DEBIT) or cells.get(CREDIT):
+        return "", False
+    other = rival or cells.get(DISPLACED, "")
+    return other, bool(other)
