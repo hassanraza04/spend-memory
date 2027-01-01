@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import re
 
-
 _CARD_PURCHASE = re.compile(
     r"\b(?:POS(?:\s+(?:SALE|PURCHASE))?|CARD\s+PURCHASE|ECOM(?:MERCE)?)\b.*?\bAT\s+(?P<label>.+)",
     re.IGNORECASE,
