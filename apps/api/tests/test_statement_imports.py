@@ -10,7 +10,12 @@ from spend_memory.ingestion.service import IngestionService
 from spend_memory.storage.repository import ImportRepositoryError
 
 from apps.api.tests.test_analytics_models import _dbt_build
-from evaluations.statement_layouts import DEVELOPMENT_LAYOUTS, draw_statement, ledger, scan
+from evaluations.statement_layouts import (
+    DEVELOPMENT_LAYOUTS,
+    draw_statement,
+    ledger,
+    scan,
+)
 
 CSV = b"Date,Description,Amount\n2026-01-05,COFFEE,-4.50\n2026-01-06,PAY,10.00\n"
 
