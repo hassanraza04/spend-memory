@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import tracemalloc
+from dataclasses import replace
 from datetime import date
 
 import fitz
@@ -13,13 +14,15 @@ from spend_memory.ingestion.ocr_words import OcrWord
 from spend_memory.ingestion.page_image import INK, clean
 from spend_memory.ingestion.second_look import (
     _Cell,
+    _cells,
+    _letters,
     _settle_date,
     _settle_figure,
     look_again,
 )
 from spend_memory.ingestion.statement import TableRow, build_transactions
 from spend_memory.ingestion.table import Page, Word, read_tables
-from spend_memory.ingestion.values import clean_scanned_date, out_of_order
+from spend_memory.ingestion.values import DateReader, clean_scanned_date, out_of_order
 
 from evaluations.statement_coverage import CONDITIONS, score
 from evaluations.statement_layouts import (
@@ -83,6 +86,11 @@ def test_cleaning_an_enlarged_page_fits_the_memory_of_the_import_worker() -> Non
     assert peak < 10 * page.nbytes
 
 
+@pytest.mark.parametrize("shape", [(1, 1), (28, 28), (60, 1_600), (1_600, 6)])
+def test_a_tiny_page_can_be_cleaned(shape: tuple[int, int]) -> None:
+    assert clean(np.full(shape, 90, dtype=np.uint8)).shape == shape
+
+
 @pytest.mark.parametrize("tilt", [-6.0, -1.5, 0.0, 0.8, 4.0])
 def test_tilt_is_measured_from_the_picture(tilt: float) -> None:
     with fitz.open(stream=scan(draw_statement(DEVELOPMENT_LAYOUTS[0]), tilt=tilt), filetype="pdf") as pdf:
@@ -107,17 +115,26 @@ def _cell(text: str, confidence: float = 0.9) -> _Cell:
         ("512.40", ("512.40", "572.40"), "512.40", False),
         ("512.40", ("572.40", "572.40"), "572.40", False),
         ("S12.40", ("512.40", "512.40"), "512.40", True),
-        ("garbled", ("512.40", "512.40"), "512.40", True),
+        ("512.40", ("$12.40", "$12.40"), "512.40", False),
+        ("", ("512.40", "512.40"), "512.40", True),
+        ("garbled", ("512.40", "512.40"), "512.40", False),
         ("garbled", ("512.40", "572.40"), "512.40", False),
         ("512.40", ("-512.40", "512.40"), "512.40", False),
-        ("512.40 CR", ("512.40", "512.40"), "512.40 CR", True),
-        ("USD 12.50", ("12.50", "12.50"), "USD 12.50", True),
+        ("512.40 CR", ("512.40CR", "512.40CR"), "512.40 CR", True),
+        ("512.40 CR", ("512.40", "512.40"), "512.40 CR", False),
+        ("512.40", ("512.40 CR", "512.40 CR"), "512.40 CR", False),
+        ("512.40 GR", ("512.40", "512.40"), "512.40", False),
+        ("512.40 DR", ("512.40 CR", "512.40 CR"), "512.40 DR", False),
+        ("USD 12.50", ("USD12.50", "USD12.50"), "USD 12.50", True),
+        ("12.50", ("USD 12.50", "USD 12.50"), "USD 12.50", False),
+        ("U5D 12.50", ("12.50", "12.50"), "12.50", False),
+        ("—«-847.61 DR", ("847.61DR", "847.61DR"), "847.61DR", False),
     ],
 )
 def test_a_figure_is_certain_only_when_the_readings_agree(
     first: str, others: tuple[str, ...], text: str, is_sure: bool
 ) -> None:
-    word = _settle_figure(_cell(first), others, "", 2)
+    word = _settle_figure(_cell(first), others, "CDR", 2)
 
     assert word is not None
     assert word.text == text
@@ -127,7 +144,9 @@ def test_a_figure_is_certain_only_when_the_readings_agree(
 @pytest.mark.parametrize(
     ("first", "others", "text", "is_sure"),
     [
-        ("07/05/2026", ("07/05/2026", "07/06/2026"), "07/05/2026", True),
+        ("07/05/2026", ("07/05/2026", "garbled"), "07/05/2026", True),
+        ("07/05/2026", ("07/05/2026", "07/06/2026"), "07/05/2026", False),
+        ("07/05/2026", ("07/05/2026", "07/06/2026", "07/05/2026"), "07/05/2026", True),
         ("07/08/2026", ("07/05/2026", "07/05/2026"), "07/05/2026", False),
         ("0744/2026", ("07/05/2026", "07/05/2026"), "07/05/2026", True),
         ("0744/2026", ("07/05/2026", "garbled"), "07/05/2026", False),
@@ -153,6 +172,27 @@ class _Silent:
 
     def read(self, pixels: np.ndarray, characters: str = "") -> list[OcrWord]:
         return []
+
+
+def test_without_cr_in_reach_a_lost_reading_stays_doubtful() -> None:
+    word = _settle_figure(_cell(""), ("512.40", "512.40"), "", 2)
+
+    assert word is not None
+    assert word.confidence <= 0.5
+
+
+def test_one_cr_among_many_payments_is_looked_for() -> None:
+    assert set("CDR") <= set(_letters(["10.00"] * 30 + ["67.55 CR"]))
+    assert _letters(["10.00"] * 30) == ""
+
+
+def test_a_date_printed_with_wide_spaces_is_one_cell() -> None:
+    words = [
+        OcrWord(x, 0, x + 20, 10, text, 0.9)
+        for x, text in ((0, "03"), (33, "January"), (66, "2026"), (140, "SHOP"))
+    ]
+
+    assert [cell.text for cell in _cells(words, range(4), 0.0, 10)] == ["03 January 2026", "SHOP"]
 
 
 def test_figures_that_cannot_be_read_again_are_doubtful() -> None:
@@ -220,6 +260,40 @@ def test_a_page_whose_column_names_are_illegible_is_held() -> None:
     ]
 
 
+@pytest.mark.parametrize("mark", ["OR", "0R", "GR"])
+def test_an_unreadable_cr_or_dr_holds_the_row(mark: str) -> None:
+    rows = [("DR", "SHOP"), ("DR", "FUEL"), (mark, "PAID IN"), ("CR", "REFUND"), ("DR", "RENT")]
+    words = [Word(0, 0, 24, 10, "Date"), Word(90, 0, 156, 10, "Description"), Word(300, 0, 336, 10, "Amount")]
+    for number, (shown, name) in enumerate(rows, start=1):
+        top = 20 * number
+        words += [
+            Word(0, top, 60, top + 10, f"1{number}/05/2026"),
+            Word(90, top, 130, top + 10, name),
+            Word(300, top, 330, top + 10, "50.00"),
+            Word(336, top, 348, top + 10, shown),
+        ]
+    found = read_tables([Page(1, tuple(words), scanned=True)]).rows
+
+    read = build_transactions(found, context="Currency: AED", method="test", scanned=True)
+
+    assert [row.extraction_confidence <= 0.5 for row in read] == [False, False, True, False, False]
+
+
+@pytest.mark.parametrize(("name", "cell"), [("Channel", "POS"), ("Card", "1234")])
+def test_an_unknown_text_column_does_not_hold_a_one_sided_statement(name: str, cell: str) -> None:
+    rows = [(f"{day}/05/2026", "SHOP", cell, "10.00") for day in (13, 14, 15)]
+    page = replace(_page(("Date", "Description", name, "Debit"), *rows), scanned=False)
+
+    assert not any(row.is_doubtful for row in read_tables([page]).rows)
+
+
+def test_a_period_with_an_illegible_end_leaves_the_year_open() -> None:
+    period = "Statement period 15 Dec 2025 to {} Feb 2026"
+
+    assert not DateReader(["20 Dec"], context=period.format("15")).is_doubtful("20 Dec")
+    assert DateReader(["20 Dec"], context=period.format("1$")).is_doubtful("20 Dec")
+
+
 @pytest.mark.parametrize(
     ("days", "found"),
     [
@@ -229,6 +303,8 @@ def test_a_page_whose_column_names_are_illegible_is_held() -> None:
         ([1, 2, 3, 5, 4, 6, 7, 8, 9, 10], {3, 4}),
         ([1, 2, None, 4, 3, 5], set()),  # Two doubtful rows out of five is no clear order.
         ([9, 2, 7, 1, 8, 3], set()),
+        ([5, 18, 27, *range(3, 29)], set()),  # Deposits, then withdrawals.
+        ([1, 2, 3, 4, 5, 6, 1, 8, 9, 10], {6}),
         ([], set()),
     ],
 )
@@ -275,8 +351,10 @@ def test_reads_layouts_described_for_banks_in_pakistan_and_the_uae(layout: Layou
         (_regional("card with a foreign amount and Arabic names"), "poor scan"),
         # The first reading of this page is so garbled that it hides which way the page leans.
         (layout_of_kind(58002, "no balance"), "tilted scan"),
+        (layout_of_kind(9024, "credit card"), "poor scan"),  # Two payments in, marked CR.
+        (layout_of_kind(9027, "no balance"), "poor scan"),  # A smudge beside an amount.
     ],
-    ids=["phone photo", "poor scan", "tilted scan"],
+    ids=["phone photo", "poor scan", "tilted scan", "rare CR", "smudge"],
 )
 def test_reads_poor_pictures_of_statements(layout: Layout, condition: str) -> None:
     result = score(layout, condition)
