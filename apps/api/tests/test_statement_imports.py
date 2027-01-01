@@ -127,6 +127,20 @@ def test_a_statement_read_by_the_retired_ubl_parser_keeps_its_corrections(
     ) == [(-500, "accepted")]
 
 
+def test_the_apps_own_csv_may_have_a_quoted_header(service: IngestionService) -> None:
+    result = service.import_document(
+        document=(
+            b'"transaction_id","posted_date","account_id","currency","amount_minor",'
+            b'"description","transaction_type"\n'
+            b"SYN-00001,2026-01-01,AED-SYNTH-001,AED,-1200,LUNCH,debit\n"
+        ),
+        filename="own.csv",
+        declared_mime_type="text/csv",
+    )
+
+    assert (result.parser_id, result.transaction_count) == ("canonical-csv", 1)
+
+
 def test_refuses_an_unknown_currency(service: IngestionService) -> None:
     with pytest.raises(ImportRepositoryError, match="unknown_currency"):
         service.import_document(
