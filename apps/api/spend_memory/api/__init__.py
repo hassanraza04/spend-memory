@@ -3,8 +3,8 @@
 from fastapi import APIRouter
 
 from spend_memory.api.contracts import ErrorResponse, HealthResponse
-from spend_memory.api.routes.comparison import router as comparison_router
 from spend_memory.api.routes.balances import router as balances_router
+from spend_memory.api.routes.comparison import router as comparison_router
 from spend_memory.api.routes.counterparties import router as counterparties_router
 from spend_memory.api.routes.entities import router as entities_router
 from spend_memory.api.routes.exports import router as exports_router

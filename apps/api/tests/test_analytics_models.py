@@ -7,8 +7,8 @@ from pathlib import Path
 import duckdb
 import pytest
 from spend_memory.enrichment.models import Merchant, MerchantMatch
-from spend_memory.ingestion.base import ParsedRawTransaction
 from spend_memory.enrichment.repository import EnrichmentRepository
+from spend_memory.ingestion.base import ParsedRawTransaction
 from spend_memory.ingestion.parsers.canonical_csv import CanonicalCsvParser
 from spend_memory.ingestion.parsers.synthetic_pdf_a import SyntheticAedTabularPdfParser
 from spend_memory.ingestion.parsers.synthetic_pdf_b import SyntheticPkrCompactPdfParser

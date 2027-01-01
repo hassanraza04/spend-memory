@@ -2,7 +2,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends
 
-from spend_memory.api.contracts import BalancePointResponse, BalanceQuery, BalanceResponse
+from spend_memory.api.contracts import (
+    BalancePointResponse,
+    BalanceQuery,
+    BalanceResponse,
+)
 from spend_memory.api.dependencies import get_enrichment_repository
 from spend_memory.api.errors import ApiError
 from spend_memory.enrichment.repository import EnrichmentRepository
