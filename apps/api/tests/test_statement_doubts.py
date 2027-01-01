@@ -57,6 +57,13 @@ def _csv(text: str, currency: str | None = None) -> list[tuple[str | None, str |
     ]
 
 
+def _money(document: bytes) -> list[tuple[str | None, str | None, bool]]:
+    return [
+        (row.normalized_amount_text, row.currency_text, row.extraction_confidence <= 0.5)
+        for row in StatementTablePdfParser().parse(document)
+    ]
+
+
 def _refusal(parse: object, document: bytes) -> ParserErrorCode:
     with pytest.raises(StatementParserError) as error:
         parse.parse(document)  # type: ignore[attr-defined]
@@ -345,3 +352,48 @@ def test_a_scanned_row_with_an_illegible_date_does_not_take_the_one_above() -> N
 
     rows = read_tables([Page(number=1, words=words, scanned=True)]).rows
     assert [row.date for row in rows] == ["13/01/2026", "", "15/01/2026"]
+
+
+@pytest.mark.parametrize(
+    ("text", "currency"),
+    [
+        ("Habib Bank Pakistan\nTransactions in USD incur a 3% fee", None),
+        ("IBAN AE070331234567890123456\nPurchases in USD are converted", None),
+        ("Current account AED\nSend money to Pakistan", "AED"),
+        ("HBL United Arab Emirates", None),
+        ("UBL UAE", None),
+        ("Sort code 20-00-00\nVisit our branch in Dubai", None),
+        ("Currency: AED\nOpen a USD account", "AED"),
+        ("Dubai Islamic Bank\nUAE", "AED"),
+        ("Emirates Bank Dubai\nIBAN PK36SCBL0000001123456702", "PKR"),
+    ],
+)
+def test_wording_that_conflicts_names_no_currency(text: str, currency: str | None) -> None:
+    assert find_currency(text) == currency
+
+
+@pytest.mark.parametrize(
+    ("lines", "year", "held"),
+    [
+        (("Customer since 12/05/2019", "Statement for January 2026"), "2026", False),
+        (("Rates effective from 01/07/2025", "Statement for January 2026"), "2026", False),
+        (("Rates effective from 01/07/2027", "01/01/2026 to 31/01/2026"), "2026", False),
+        (("Customer since 12/05/2019",), "2019", True),
+        (("Transactions from 01/07/2025",), "2025", True),
+    ],
+)
+def test_only_a_statement_date_settles_the_year(
+    lines: tuple[str, ...], year: str, held: bool
+) -> None:
+    document = _pdf(
+        *lines, "Currency AED", ("Date", "Description", "Amount"), ("14 Jan", "SHOP", "-45.00")
+    )
+    assert [(row[1], row[3]) for row in _read(document)] == [(f"{year}-01-14", held)]
+
+
+def test_month_first_dates_known_only_from_their_order_are_held() -> None:
+    read = _csv(
+        "Date,Description,Amount\n01/02/2026,A,-5.00\n01/05/2026,B,-5.00\n01/09/2026,C,-6.00\n",
+        "AED",
+    )
+    assert [held for *_, held in read] == [True] * 3

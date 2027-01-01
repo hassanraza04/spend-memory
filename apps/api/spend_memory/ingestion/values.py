@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -35,6 +36,7 @@ _SYMBOLS = {
 }
 # Many countries print a bare dollar sign, so it marks money but names no currency.
 _UNIT_MARKS = ("$", *_SYMBOLS)
+_DOLLARS = frozenset({"USD", "AUD", "CAD", "SGD", "HKD", "NZD", "MXN", "TWD"})
 _LOCAL_NAMES = {"DHS": "AED", "DH": "AED", "AED": "AED", "SR": "SAR", "KD": "KWD", "RM": "MYR"}
 _IBAN_CURRENCY = {
     "AE": "AED", "PK": "PKR", "SA": "SAR", "GB": "GBP", "KW": "KWD", "BH": "BHD",
@@ -253,11 +255,24 @@ def _build(parts: dict[str, str | None], order: str, default_year: int | None) -
         return None
 
 
-_STATEMENT_DATE = re.compile(
-    r"\bstatement\b|\bperiod\b|\bbilling\b|\bcycle\b|\bfrom\b|\bas (?:of|on|at)\b", re.IGNORECASE
+_STATEMENT_DATE = re.compile(r"\bstatement\b|\bperiod\b|\bbilling\b|\bcycle\b", re.IGNORECASE)
+# Dates that say nothing about when the rows were printed.
+_OTHER_DATE = re.compile(
+    r"\bvalid|\bexpir|\boffer|\buntil\b|\bsince\b|\bopened\b|\brates?\b|\beffective\b|"
+    r"\bterms\b|\bversion\b|\brevised\b",
+    re.IGNORECASE,
 )
-_OFFER_DATE = re.compile(r"\bvalid|\bexpir|\boffer|\buntil\b", re.IGNORECASE)
+_MONTH_YEAR = re.compile(rf"(?<!\d )(?<!\d)\b{_MONTH}[ ,\-]+(?P<year>20\d{{2}})\b", re.IGNORECASE)
 _SAME_STATEMENT = timedelta(days=60)
+
+
+def _month_ends(line: str) -> list[date]:
+    """Read "Statement for January 2026" as the last day of that month."""
+    return [
+        (date(int(match["year"]), _MONTHS[match["month"][:3].lower()], 28) + timedelta(days=4))
+        .replace(day=1) - timedelta(days=1)
+        for match in _MONTH_YEAR.finditer(line)
+    ]
 
 
 class DateReader:
@@ -288,7 +303,7 @@ class DateReader:
             return max(in_rows), False
         periods: list[date] = []
         others: list[date] = []
-        offers: list[date] = []
+        above = ""
         for line in context.splitlines():
             found = [
                 value
@@ -296,19 +311,23 @@ class DateReader:
                 for parts in _matches(text)
                 if (value := _build(parts, self._order, None)) is not None
             ]
+            # A heading can stand above its date, or be nothing but a month.
+            is_bare = not re.search(r"[a-z]{3}", _MONTH_YEAR.sub("", _DATES_IN_TEXT.sub("", line)), re.IGNORECASE)
+            is_range = len(found) == 2 and 5 <= (found[1] - found[0]).days <= 370
+            names_statement = _STATEMENT_DATE.search(line) or is_bare and _STATEMENT_DATE.search(above)
+            if not found and (is_bare or names_statement):
+                found = _month_ends(line)
+                is_range = is_bare
+            above = line
             if not found:
                 continue
-            is_range = len(found) == 2 and 5 <= (found[1] - found[0]).days <= 100
-            if _OFFER_DATE.search(line):
-                offers.append(max(found))
-            elif is_range or _STATEMENT_DATE.search(line):
+            if (is_range or names_statement) and not _OTHER_DATE.search(line):
                 periods.append(max(found))
             else:
                 others.extend(found)
-        for group in (periods, others):
-            if group:
-                return max(group), max(group) - min(group) > _SAME_STATEMENT
-        return max(offers, default=None), True
+        if periods:
+            return max(periods), max(periods) - min(periods) > _SAME_STATEMENT
+        return max(others, default=None), True
 
     def is_doubtful(self, text: str) -> bool:
         """Whether this date rests on an assumed day order or year."""
@@ -356,6 +375,7 @@ class DateReader:
             {numeric_date["second"] for numeric_date in numeric_rows}
         ) > 1:
             if spans["dmy"] is None and spans["mdy"] is not None:
+                self.assumed_order = True  # Rows need not be sorted.
                 return "mdy"
             if spans["mdy"] is None and spans["dmy"] is not None:
                 return "dmy"
@@ -372,10 +392,17 @@ def _chronological_span(rows: list[dict[str, str | None]], order: str) -> int | 
 
 
 _ISO_CODES = "|".join(sorted(CURRENCIES))
+# "Amounts in USD are converted" is a sentence about other currencies, not a label.
 _LABELLED = re.compile(
-    rf"(?:\bCURRENCY|\bCCY|\bAMOUNTS?(?: ARE| IS)?(?: IN)?|\bIN)\b[^A-Z0-9\n]{{0,6}}({_ISO_CODES})\b"
+    rf"\bAMOUNTS?(?: ARE| IS)?(?: IN)?\b[^A-Z0-9\n]{{0,6}}({_ISO_CODES})\b"
+    r"(?!\s+(?:ARE|IS|WILL|MAY|CAN|INCUR|CONVERTED|CHARGED|SUBJECT|TRANSACTIONS?|PURCHASES?)\b)"
 )
 _LABELLED_BEFORE = re.compile(rf"\b({_ISO_CODES})\b\s*(?:ACCOUNT|CURRENCY)\b")
+_LABELLED_AFTER = re.compile(rf"\bACCOUNT\b[^A-Z\n]{{0,30}}({_ISO_CODES})\b")
+_ADVERT = re.compile(
+    r"\b(?:OPEN|APPLY|SEND|EARN|OFFERS?|FEES?|CONVERT\w*|INCUR|CHARGED?|TRAVEL|GET|NEW|OUR|WITH|"
+    r"TRANSACTIONS IN|PURCHASES IN)\b"
+)
 _IBAN = re.compile(r"\b([A-Z]{2})\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?\b")
 # A scan can space an IBAN wrongly, but its label and country code still show.
 _LABELLED_IBAN = re.compile(r"\bIBAN\W*(?:(?:NO|NUMBER)\b\W*)?([A-Z]{2}) ?\d{2}")
@@ -393,6 +420,16 @@ def currency_from_token(text: str) -> str | None:
     return _LOCAL_NAMES.get(token) or _SYMBOLS.get(token)
 
 
+def printed_currency(amount: str) -> str | None:
+    """The unit printed beside an amount: a currency, or "$" for one of the dollars."""
+    unit = re.sub(r"[\d.,'()+\-\s]|\b(?:CR|DR)\b\.?", "", amount.upper().translate(_MINUS))
+    return "$" if unit == "$" else currency_from_token(unit)
+
+
+def is_same_currency(unit: str, currency: str | None) -> bool:
+    return unit == currency or unit == "$" and currency in _DOLLARS
+
+
 def is_currency_unit(text: str) -> bool:
     return text.strip(" ()[]") == "$" or currency_from_token(text) is not None
 
@@ -406,37 +443,67 @@ def stated_currencies(text: str, table_lines: Collection[str] = ()) -> set[str]:
 def find_currency(
     text: str, table_lines: Collection[str] = (), *, scanned: bool = False
 ) -> str | None:
-    """Find the account currency, trusting explicit labels over weaker hints.
+    """Find the account currency, or None when the wording leaves it open.
 
-    Rows name merchants, places and foreign amounts, so only the wording around
-    the table counts, unless nearly every row prints the same currency. In a scan, a
-    lone symbol is as likely to be a misread letter.
+    Rows name merchants, places and foreign amounts, so only the wording around the
+    table counts, unless nearly every row prints the same currency. An outright label
+    wins. Anything weaker must agree with what else is printed, because adverts and
+    footers name other currencies and countries.
     """
     rows, others = [], []
     for line in text.splitlines():
         is_row = line in table_lines or _ROW_AMOUNT.search(line)
         (rows if is_row else others).append(line.upper())
     around = "\n".join(others)
-    if len(stated_currencies(around)) > 1:
-        return None
-    if len(set(_BRACKETED.findall(around))) > 1:
-        return None
-    for pattern in (_LABELLED, _LABELLED_BEFORE, _BRACKETED):
-        if match := pattern.search(around):
-            return match.group(1)
-    for match in (*_LABELLED_IBAN.finditer(around), *_IBAN.finditer(around)):
-        if currency := _IBAN_CURRENCY.get(match.group(1)):
-            return currency
-    for pattern, currency in _COUNTRY_HINTS:
-        if re.search(pattern, around):
-            return currency
+    if stated := stated_currencies(around):
+        return stated.pop() if len(stated) == 1 else None
+
+    labels = {
+        currency
+        for line in others
+        if not _ADVERT.search(line)
+        for pattern in (_LABELLED, _LABELLED_BEFORE, _LABELLED_AFTER, _BRACKETED)
+        for currency in pattern.findall(line)
+    }
+    ibans = {
+        currency
+        for pattern in (_LABELLED_IBAN, _IBAN)
+        for country in pattern.findall(around)
+        if (currency := _IBAN_CURRENCY.get(country))
+    }
+    codes = set(re.findall(rf"\b({_ISO_CODES})\b", around)) - {"TRY", "RON"}
     if re.search(r"\(DHS?\.?\)", around):
-        return "AED"
-    if codes := set(re.findall(rf"\b({_ISO_CODES})\b", around)) - {"TRY"}:
-        return codes.pop() if len(codes) == 1 else None
-    for count, places in ((0 if scanned else 1, [around]), (0.6 * len(rows), rows)):
-        for name in (*sorted(CURRENCIES - {"TRY"}), "DHS", "DH", *sorted(_SYMBOLS, key=len, reverse=True)):
-            pattern = rf"\b{name}\b" if name.isalpha() else re.escape(name)
-            if count and sum(bool(re.search(pattern, place)) for place in places) >= count:
-                return currency_from_token(name)
+        codes.add("AED")
+    hints = {currency for pattern, currency in _COUNTRY_HINTS if re.search(pattern, around)}
+    in_rows = _repeated_currencies(rows)
+    has_dollar_signs = "$" in in_rows
+    in_rows -= {"$"}
+    symbols = {currency for symbol, currency in _SYMBOLS.items() if symbol in around}
+    for named, must_agree in (
+        (labels, ibans | codes | in_rows),
+        (ibans, codes | in_rows),
+        (codes | in_rows, hints),
+        (hints, symbols),
+        # In a scan, a lone symbol is as likely to be a misread letter.
+        (set() if scanned else symbols, set()),
+    ):
+        if named:
+            candidates = named | must_agree
+            currency = candidates.pop() if len(candidates) == 1 else None
+            return None if has_dollar_signs and currency not in _DOLLARS else currency
     return None
+
+
+def _repeated_currencies(rows: Collection[str]) -> set[str]:
+    """Currencies, or a bare "$", that most rows print beside their amounts."""
+    found: Counter[str] = Counter()
+    for row in rows:
+        units = set(re.findall(rf"\b({_ISO_CODES}|DHS?)\b", row)) - {"TRY", "RON"}
+        names = {_LOCAL_NAMES.get(unit, unit) for unit in units}
+        rest = row
+        for symbol in sorted(_SYMBOLS, key=len, reverse=True):
+            if symbol in rest:
+                names.add(_SYMBOLS[symbol])
+                rest = rest.replace(symbol, "")
+        found.update(names | ({"$"} if "$" in rest else set()))
+    return {name for name, count in found.items() if count >= 0.6 * len(rows)}
