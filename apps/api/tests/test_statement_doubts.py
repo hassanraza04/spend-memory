@@ -8,6 +8,7 @@ from spend_memory.ingestion.parsers.bank_csv import BankCsvParser
 from spend_memory.ingestion.parsers.statement_pdf import StatementTablePdfParser
 from spend_memory.ingestion.registry import ParserErrorCode, StatementParserError
 from spend_memory.ingestion.statement import TableRow, build_transactions
+from spend_memory.ingestion.table import Page, Word, read_tables
 from spend_memory.ingestion.values import find_currency
 
 ABOVE = ("Account Number: 111222333", "Currency: AED", "")
@@ -311,8 +312,36 @@ def test_scanned_rows_that_lost_a_sign_are_held() -> None:
     ]  # fmt: skip
 
 
-@pytest.mark.parametrize("amount", ["-$70.40", "-07.98"])
+@pytest.mark.parametrize("amount", ["-$70.40", "-07.98", "-125..10"])
 def test_scanned_amounts_with_a_misread_first_digit_are_held(amount: str) -> None:
     assert [held for _, held in _scanned(("A", "-5.00", ""), ("B", "-6.00", ""), ("C", amount, ""))] == [
         False, False, True,
     ]  # fmt: skip
+
+
+def test_a_scanned_date_far_from_the_others_is_held() -> None:
+    table = [
+        TableRow(date=f"24/12/{year}", description="SHOP", amount="-5.00")
+        for year in (2025, 2025, 2008)
+    ]
+    rows = build_transactions(table, context="Currency: AED", method="ocr", scanned=True)
+
+    assert [row.extraction_confidence <= 0.5 for row in rows] == [False, False, True]
+
+
+def test_a_scanned_row_with_an_illegible_date_does_not_take_the_one_above() -> None:
+    lines = (
+        ("Date", "Description", "Debit", "Credit"),
+        ("13/01/2026", "GROCER", "10.00", ""),
+        ("epesie-es", "FUEL", "12.00", ""),
+        ("15/01/2026", "RENT", "40.00", ""),
+    )
+    words = tuple(
+        Word(x, 40 + 20 * line, x + 6 * len(cell), 50 + 20 * line, cell)
+        for line, cells in enumerate(lines)
+        for x, cell in zip((40, 170, 300, 430), cells, strict=True)
+        if cell
+    )
+
+    rows = read_tables([Page(number=1, words=words, scanned=True)]).rows
+    assert [row.date for row in rows] == ["13/01/2026", "", "15/01/2026"]

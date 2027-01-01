@@ -157,6 +157,8 @@ def build_transactions(
         for above, below in pairwise(rows)
         if above.date
     )
+    read_dates = sorted(found for text in date_texts if (found := dates.read(text)))
+    usual = read_dates[len(read_dates) // 2] if read_dates else None
     newest_likely = datetime.now(tz=UTC).date() + timedelta(days=31)
     corrected = reader.correct_misread_amounts() if scanned else {}
     for index, change in corrected.items():
@@ -191,7 +193,9 @@ def build_transactions(
             or has_two_currencies and not row.currency
             or is_doubtful and not reader.confirms(index, signed[index], is_card=is_card)
             or dates.is_doubtful(date_texts[index])
-            or posted is not None and posted > newest_likely
+            or posted is None
+            or posted > newest_likely
+            or scanned and abs(posted - usual) > timedelta(days=200)
             or reader.contradicts_balance(index, signed[index], is_card=is_card)
         ):
             confidence = min(confidence, _ASSUMED_CONFIDENCE)
@@ -401,15 +405,7 @@ class _MoneyReader:
         signed: list[Decimal | None] = []
         guessed: set[int] = set(self._unclear)
         if self._scanned:
-            dollars = {index for index, row in enumerate(self._rows) if "$" in row.debit_or_credit()}
-            if len(dollars) * 2 < len(self._rows):
-                guessed |= dollars  # A misread 8, where the other amounts have no dollar sign.
-            # "07.98" has lost or changed its first digit.
-            guessed |= {
-                index
-                for index, row in enumerate(self._rows)
-                if re.search(r"(?<![\d.,])0\d+[.,]", row.debit_or_credit())
-            }
+            guessed |= self._misread_digits()
         kinds = [_kind_sign(row.kind) for row in self._rows]
         names_direction = sum(map(bool, kinds)) * 2 > len(kinds)
         reversed_debits, reversed_credits = self._reversals()
@@ -446,6 +442,20 @@ class _MoneyReader:
                 guessed.add(index)
         self._resolve_single_column(signed, unmarked, guessed, is_card, has_income)
         return signed, guessed
+
+    def _misread_digits(self) -> set[int]:
+        """Scanned amounts that parse, but look as if a digit was lost or changed."""
+        texts = [row.debit_or_credit() for row in self._rows]
+        # A $ is a misread 8 where the other amounts have no dollar sign.
+        odd = r"(?<![\d.,])0\d+[.,]|\d[.,]{2,}\d"
+        if sum("$" in text for text in texts) * 2 < len(texts):
+            odd += r"|\$"
+        return {
+            index
+            for index, text in enumerate(texts)
+            if re.search(odd, text)
+            and (self._changes[index] is None or abs(self._changes[index]) != self._unsigned(index))
+        }
 
     def _has_stray_text(self, index: int) -> bool:
         """Words in one amount column mean that the row's cells have shifted."""

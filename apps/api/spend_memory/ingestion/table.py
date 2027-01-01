@@ -802,7 +802,10 @@ def _place(
         has_second_amount=has_second_amount,
         has_unread_date=row_date is None
         and any(
-            re.search(r"\d", token.text) and token.x0 < column.x1 and token.x1 > column.x0
+            # OCR can turn a whole date into letters.
+            re.search(r"\w" if page.scanned else r"\d", token.text)
+            and token.x0 < column.x1
+            and token.x1 > column.x0
             for token in tokens
             for column in header.of(columns.DATE)
         ),
