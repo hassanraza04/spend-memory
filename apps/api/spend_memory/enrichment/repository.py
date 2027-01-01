@@ -771,6 +771,7 @@ class EnrichmentRepository:
                 "latest_month_start": None,
                 "latest_month_end": None,
                 "accounts": (),
+                "is_demo": self._holds_only_demo_data(),
             }
         accounts: dict[str, list[str]] = {}
         for account, currency in rows:
@@ -794,7 +795,17 @@ class EnrichmentRepository:
                 {"account": account, "currencies": tuple(currencies)}
                 for account, currencies in accounts.items()
             ),
+            "is_demo": self._holds_only_demo_data(),
         }
+
+    def _holds_only_demo_data(self) -> bool:
+        try:
+            with open_database(self.database_path) as connection:
+                return connection.execute(
+                    "SELECT coalesce(bool_and(coalesce(is_demo, false)), false) FROM source_documents"
+                ).fetchone()[0]
+        except duckdb.CatalogException:
+            return False
 
     def replace_merchant_annotations(
         self, matches: dict[UUID, MerchantMatch]

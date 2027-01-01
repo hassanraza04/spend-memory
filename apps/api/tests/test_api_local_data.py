@@ -63,11 +63,28 @@ def test_demo_reset_creates_marked_synthetic_records(tmp_path: Path) -> None:
         "latestMonthStart": "2026-06-01",
         "latestMonthEnd": "2026-07-01",
         "accounts": [{"account": "AED-SYNTH-001", "currencies": ["AED"]}],
+        "isDemo": True,
     }
     assert transactions.json()["total"] == 41
     assert {
         item["transaction_date"] for item in transactions.json()["items"]
     } >= {"2026-01-01", "2026-04-30"}
+
+
+def test_workspace_is_not_a_demo_once_it_holds_a_real_statement(tmp_path: Path) -> None:
+    client = TestClient(create_app(tmp_path / "spend-memory.duckdb", tmp_path / "data"))
+    assert client.post("/api/v1/demo/reset").status_code == 200
+    statement = (
+        "transaction_id,posted_date,account_id,currency,amount_minor,description,"
+        "transaction_type\nSYN-00001,2026-01-05,DAILY-001,AED,-4250,CORNER CAFE,debit\n"
+    )
+
+    imported = client.post(
+        "/api/v1/imports", files={"file": ("real.csv", statement, "text/csv")}
+    )
+
+    assert imported.status_code == 201
+    assert client.get("/api/v1/workspace-context").json()["isDemo"] is False
 
 
 def test_demo_reset_builds_meaningful_enrichment_evidence(tmp_path: Path) -> None:
