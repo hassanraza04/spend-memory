@@ -354,6 +354,45 @@ def test_a_scanned_row_with_an_illegible_date_does_not_take_the_one_above() -> N
     assert [row.date for row in rows] == ["13/01/2026", "", "15/01/2026"]
 
 
+PERIOD = "Statement 01/01/2026 to 31/01/2026 AED"
+
+
+@pytest.mark.parametrize(
+    "wording", ["HOTEL DEPOSIT", "BALANCE TRANSFER FROM CITI", "GIFT CARD RECEIVED"]
+)
+@pytest.mark.parametrize("is_pdf", [False, True])
+def test_income_wording_does_not_settle_the_signs_of_a_card(wording: str, is_pdf: bool) -> None:
+    rows = [
+        ("01/01/2026", "CARREFOUR", "45.50"),
+        ("02/01/2026", wording, "400.00"),
+        ("14/01/2026", "PAYMENT RECEIVED - THANK YOU", "-1000.00"),
+        ("15/01/2026", "UBER", "10.00"),
+    ]
+    if is_pdf:
+        held = [row[3] for row in _read(_pdf(PERIOD, ("Date", "Description", "Amount"), *rows))]
+    else:
+        text = "\n".join(",".join(row) for row in rows)
+        held = [row[2] for row in _csv("Date,Description,Amount\n" + text, "AED")]
+    assert held == [True] * 4
+
+
+def test_ordinary_accounts_are_trusted() -> None:
+    rows = [
+        ("13/01/2026", "SALARY", "9000.00", "9100.00"),
+        ("14/01/2026", "CARD PAYMENT CARREFOUR", "-25.00", "9075.00"),
+        ("15/01/2026", "TRANSFER FROM ALI", "200.00", "9275.00"),
+        ("16/01/2026", "RENT", "-30.00", "9245.00"),
+        ("17/01/2026", "ATM", "-50.00", "9195.00"),
+    ]
+    expected = [("900000", "AED", False), ("-2500", "AED", False), ("20000", "AED", False),
+                ("-3000", "AED", False), ("-5000", "AED", False)]  # fmt: skip
+    for width, names in ((3, "Date,Description,Amount"), (4, "Date,Description,Amount,Balance")):
+        cells = [row[:width] for row in rows]
+        assert _csv("\n".join([names, *map(",".join, cells)]), "AED") == expected
+        document = _pdf("Current Account Statement", PERIOD, tuple(names.split(",")), *cells)
+        assert _money(document) == expected
+
+
 @pytest.mark.parametrize(
     ("text", "currency"),
     [
@@ -391,9 +430,54 @@ def test_only_a_statement_date_settles_the_year(
     assert [(row[1], row[3]) for row in _read(document)] == [(f"{year}-01-14", held)]
 
 
+def test_a_sign_against_the_dr_or_cr_mark_is_held() -> None:
+    read = _csv(
+        "Date,Description,Amount,Dr/Cr\n"
+        "13/01/2026,SHOP,50.00,DR\n"
+        "14/01/2026,REVERSAL,-6.00,DR\n"
+        "15/01/2026,LULU,9.00,DR\n"
+        "16/01/2026,CHQ RETURN,-90.00,CR\n"
+        "17/01/2026,SALARY,900.00,CR\n",
+        "AED",
+    )
+    assert [(amount, held) for amount, _, held in read] == [
+        ("-5000", False), ("600", True), ("-900", False), ("-9000", True), ("90000", False),
+    ]  # fmt: skip
+
+
 def test_month_first_dates_known_only_from_their_order_are_held() -> None:
     read = _csv(
         "Date,Description,Amount\n01/02/2026,A,-5.00\n01/05/2026,B,-5.00\n01/09/2026,C,-6.00\n",
         "AED",
     )
     assert [held for *_, held in read] == [True] * 3
+
+
+def test_a_card_advert_does_not_hold_an_account_whose_balance_proves_the_signs() -> None:
+    document = _pdf(
+        PERIOD,
+        "Credit limit up to 50,000 on request",
+        ("Date", "Description", "Amount", "Balance"),
+        ("13/01/2026", "SHOP", "-45.00", "955.00"),
+        ("14/01/2026", "FUEL", "-25.00", "930.00"),
+        ("15/01/2026", "SALARY", "100.00", "1,030.00"),
+        ("16/01/2026", "RENT", "-30.00", "1,000.00"),
+    )
+    assert [(row[2], row[3]) for row in _read(document)] == [
+        ("-4500", False), ("-2500", False), ("10000", False), ("-3000", False),
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize(("heading", "held"), [("Credit Card Statement", False), ("Summary", True)])
+def test_a_balance_of_money_owed_does_not_turn_charges_into_income(heading: str, held: bool) -> None:
+    document = _pdf(
+        heading,
+        PERIOD,
+        ("Date", "Description", "Amount", "Balance"),
+        ("13/01/2026", "SHOP", "45.00", "145.00"),
+        ("14/01/2026", "UBER", "25.00", "170.00"),
+        ("15/01/2026", "PAYMENT RECEIVED THANK YOU", "-100.00", "70.00"),
+    )
+    assert [(row[2], row[3]) for row in _read(document)] == [
+        ("-4500", held), ("-2500", held), ("10000", held),
+    ]  # fmt: skip
