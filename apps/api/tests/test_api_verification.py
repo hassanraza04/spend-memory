@@ -132,6 +132,51 @@ def test_dismissed_rows_leave_the_queue_without_being_trusted(client: TestClient
     assert client.get("/api/v1/transactions").json()["total"] == 3
 
 
+def test_decided_rows_stay_listed_and_can_move_back_to_review(client: TestClient) -> None:
+    run_id = _statements(client)["mismatch.pdf"]["import_run_id"]
+    row_ids = [row["transaction_id"] for row in _rows(client, run_id)]
+    _review(client, "accepted", transaction_ids=row_ids[:1])
+    _review(client, "dismissed", import_run_id=run_id)
+
+    listed = client.get("/api/v1/unverified-statements").json()
+    assert listed["reviewed"] == [
+        {
+            "import_run_id": run_id,
+            "document": "mismatch.pdf",
+            "accepted_count": 1,
+            "dismissed_count": 3,
+        }
+    ]
+    page = client.get(f"/api/v1/reviewed-transactions?import_run_id={run_id}").json()
+    assert page["total"] == 4
+    assert {item["transaction_id"]: item["decision"] for item in page["items"]} == {
+        row_ids[0]: "accepted",
+        **dict.fromkeys(row_ids[1:], "dismissed"),
+    }
+
+    moved = _review(client, "pending", import_run_id=run_id).json()["transaction_ids"]
+
+    assert set(moved) == set(row_ids)
+    assert client.get("/api/v1/unverified-statements").json()["reviewed"] == []
+    assert _statements(client)["mismatch.pdf"]["transaction_count"] == 4
+    assert client.get("/api/v1/transactions").json()["total"] == 3
+
+
+def test_stored_imports_are_reported_when_every_row_is_dismissed(tmp_path: Path) -> None:
+    database_path = tmp_path / "spend-memory.duckdb"
+    LocalWorkspaceRefresh(database_path).refresh()
+    client = TestClient(create_app(database_path, tmp_path / "data"))
+    assert client.get("/api/v1/unverified-statements").json()["has_imports"] is False
+
+    _store(database_path, "single")
+    run_id = _statements(client)["single.pdf"]["import_run_id"]
+    _review(client, "dismissed", import_run_id=run_id)
+
+    listed = client.get("/api/v1/unverified-statements").json()
+    assert listed["statements"] == []
+    assert listed["has_imports"] is True
+
+
 def test_rows_that_cannot_be_read_cannot_be_accepted(client: TestClient) -> None:
     run_id = _statements(client)["unreadable.pdf"]["import_run_id"]
     row = _rows(client, run_id)[0]

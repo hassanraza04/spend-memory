@@ -101,6 +101,54 @@ _STATEMENTS = {
         _row(index, *row, confidence=0.5 if index == 2 else 0.9)
         for index, row in enumerate(_OLDEST_FIRST, start=1)
     ],
+    "covered-gap": _statement(
+        [
+            ("2026-01-01", 1000, "10.00"),
+            ("2026-01-02", -100, None),
+            ("2026-01-02", -100, None),
+            ("2026-01-02", -100, "7.00"),
+        ]
+    ),
+    "covered-gap-newest-first": _statement(
+        [
+            ("2026-01-03", -100, "7.00"),
+            ("2026-01-02", -100, None),
+            ("2026-01-02", -200, "9.00"),
+            ("2026-01-01", 1000, "11.00"),
+        ]
+    ),
+    "contradicted-gap": _statement(
+        [
+            ("2026-01-01", 1000, "10.00"),
+            ("2026-01-02", -500, "5.00"),
+            ("2026-01-03", -99900, None),
+            ("2026-01-04", -100, "3.00"),
+            ("2026-01-05", -100, "2.00"),
+        ]
+    ),
+    "open-gaps": _statement(
+        [
+            ("2026-01-01", 500, None),
+            ("2026-01-02", 500, "10.00"),
+            ("2026-01-03", -100, "9.00"),
+            ("2026-01-04", -100, None),
+        ]
+    ),
+    "unreadable-in-gap": _statement(
+        [
+            ("2026-01-01", 1000, "10.00"),
+            ("2026-01-02", -100, "9.00"),
+            ("2026-01-03", None, None),
+            ("2026-01-04", -100, "3.00"),
+            ("2026-01-05", -100, "2.00"),
+        ]
+    ),
+    "two-rows-only-reversed": _statement(
+        [("2026-01-01", 50000, "1,500.00"), ("2026-01-02", -500000, "1,000.00")]
+    ),
+    "two-rows-newest-first": _statement(
+        [("2026-01-02", -50000, "1,000.00"), ("2026-01-01", 50000, "1,500.00")]
+    ),
     "unreadable": _statement([("2026-01-01", None, None), ("not a date", -100, None)]),
 }
 
@@ -166,6 +214,9 @@ def outcomes(tmp_path_factory: pytest.TempPathFactory) -> dict[str, list[tuple]]
         "three-decimals",
         "no-decimals-currency",
         "reference-only",
+        "covered-gap",
+        "covered-gap-newest-first",
+        "two-rows-newest-first",
     ],
 )
 def test_statements_with_consistent_balances_are_trusted(outcomes, name: str) -> None:
@@ -190,6 +241,17 @@ def test_statements_with_consistent_balances_are_trusted(outcomes, name: str) ->
                 "statement_balance_mismatch",
             ],
         ),
+        (
+            "contradicted-gap",
+            [
+                "statement_balance_mismatch",
+                "statement_balance_mismatch",
+                "statement_balance_mismatch",
+                "balance_mismatch",
+                "statement_balance_mismatch",
+            ],
+        ),
+        ("two-rows-only-reversed", ["statement_balance_mismatch", "balance_mismatch"]),
     ],
 )
 def test_unproven_rows_wait_for_review_with_a_reason(outcomes, name: str, reasons: list[str]) -> None:
@@ -204,6 +266,17 @@ def test_only_the_doubtful_row_waits_when_the_balances_agree(outcomes) -> None:
         ("unverified", "uncertain_reading", True),
         ("verified", None, True),
     ]
+
+
+@pytest.mark.parametrize(
+    ("name", "reasons"),
+    [
+        ("open-gaps", ["missing_balance", "missing_balance", None, "missing_balance"]),
+        ("unreadable-in-gap", [None, None, "invalid_amount", "missing_balance", None]),
+    ],
+)
+def test_only_rows_without_a_checked_balance_are_held(outcomes, name: str, reasons: list) -> None:
+    assert [reason for _, reason, _ in outcomes["rows"][name]] == reasons
 
 
 def test_unreadable_rows_are_listed_but_cannot_be_accepted(outcomes) -> None:

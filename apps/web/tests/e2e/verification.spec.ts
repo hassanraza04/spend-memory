@@ -26,4 +26,11 @@ test("shows unverified entries and adds them to totals only after acceptance", a
   await page.getByRole("link", { name: "All activity" }).click();
   await expect(page.getByText("1 trusted entry")).toBeVisible();
   await expect(page.getByText("Accepted by you")).toBeVisible();
+
+  await page.goto("/?view=needs-review");
+  await page.getByRole("button", { name: "Dismiss 1 entry from no-balances.csv" }).click();
+  await expect(page.getByText("Nothing needs review.")).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "Move 2 entries from no-balances.csv back to review" }).click();
+  await expect(page.getByRole("link", { name: "Needs review (2)" })).toBeVisible();
 });

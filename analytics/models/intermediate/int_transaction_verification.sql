@@ -8,7 +8,7 @@ with evidence as (
     transactions.account_identity,
     transactions.currency,
     transactions.is_valid as can_accept,
-    checks.previous_balance_minor + transactions.net_amount_minor as expected_balance_minor,
+    checks.carried_balance_minor + transactions.net_amount_minor as expected_balance_minor,
     checks.current_balance_minor as printed_balance_minor,
     review.decision,
     case
@@ -18,6 +18,11 @@ with evidence as (
       when reconciliation.reconciliation_status = 'unreconciled' then 'statement_total_mismatch'
       when transactions.extraction_confidence <= 0.5 then 'uncertain_reading'
       when not transactions.has_account_identity then 'missing_account'
+      when reconciliation.reconciliation_status = 'reconciled'
+        and reconciliation.expected_net_amount_minor is null
+        and checks.balance_check_status = 'not_available'
+        and (checks.balance_position > 1 or checks.current_balance_minor is null)
+        then 'missing_balance'
       when reconciliation.reconciliation_status = 'reconciled' then null
       when reconciliation.transaction_count = 1 then 'single_transaction'
       else 'no_running_balance'

@@ -447,6 +447,7 @@ VerificationReason = Literal[
     "statement_total_mismatch",
     "uncertain_reading",
     "missing_account",
+    "missing_balance",
     "single_transaction",
     "no_running_balance",
 ]
@@ -469,8 +470,35 @@ class HeldStatementResponse(BaseModel):
     reasons: tuple[HeldReasonResponse, ...]
 
 
+class ReviewedStatementResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    import_run_id: UUID
+    document: str
+    accepted_count: int = Field(ge=0)
+    dismissed_count: int = Field(ge=0)
+
+
 class HeldStatementsResponse(BaseModel):
+    has_imports: bool
     statements: tuple[HeldStatementResponse, ...]
+    reviewed: tuple[ReviewedStatementResponse, ...]
+
+
+class ReviewedTransactionResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    transaction_id: UUID
+    import_run_id: UUID
+    document: str
+    date_text: str
+    description: str
+    amount_text: str
+    transaction_date: date | None
+    currency: str | None
+    amount_minor: int | None
+    direction: Direction | None
+    decision: Literal["accepted", "dismissed"]
 
 
 class HeldTransactionResponse(BaseModel):

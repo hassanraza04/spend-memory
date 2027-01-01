@@ -57,6 +57,29 @@ class HeldTransaction:
     printed_balance_minor: int | None
 
 
+@dataclass(frozen=True)
+class ReviewedStatement:
+    import_run_id: UUID
+    document: str
+    accepted_count: int
+    dismissed_count: int
+
+
+@dataclass(frozen=True)
+class ReviewedTransaction:
+    transaction_id: UUID
+    import_run_id: UUID
+    document: str
+    date_text: str
+    description: str
+    amount_text: str
+    transaction_date: date | None
+    currency: str | None
+    amount_minor: int | None
+    direction: str | None
+    decision: str
+
+
 class NotReviewableError(ValueError):
     pass
 
@@ -112,6 +135,41 @@ class VerificationRepository:
             return [], self.list_transactions(import_run_id, 1, 0)[1]
         return [HeldTransaction(*row[:-1]) for row in rows], rows[0][-1] if rows else 0
 
+    def has_imports(self) -> bool:
+        return self._read("SELECT EXISTS (SELECT 1 FROM import_runs WHERE is_active)")[0][0]
+
+    def list_reviewed_statements(self) -> list[ReviewedStatement]:
+        rows = self._read(
+            """
+            SELECT import_run_id, original_filename,
+                count(*) FILTER (decision = 'accepted'),
+                count(*) FILTER (decision = 'dismissed')
+            FROM analytics.mart_reviewed_transactions
+            GROUP BY ALL
+            ORDER BY original_filename, import_run_id
+            """
+        )
+        return [ReviewedStatement(*row) for row in rows]
+
+    def list_reviewed_transactions(
+        self, import_run_id: UUID, limit: int, offset: int
+    ) -> tuple[list[ReviewedTransaction], int]:
+        rows = self._read(
+            """
+            SELECT raw_transaction_id, import_run_id, original_filename, date_text,
+                description_text, amount_text, transaction_date, currency, amount_minor,
+                direction, decision, count(*) OVER ()
+            FROM analytics.mart_reviewed_transactions
+            WHERE import_run_id = ?
+            ORDER BY source_ordinal
+            LIMIT ? OFFSET ?
+            """,
+            [import_run_id, limit, offset],
+        )
+        if not rows and offset:
+            return [], self.list_reviewed_transactions(import_run_id, 1, 0)[1]
+        return [ReviewedTransaction(*row[:-1]) for row in rows], rows[0][-1] if rows else 0
+
     def review(
         self,
         decision: str,
@@ -121,13 +179,25 @@ class VerificationRepository:
     ) -> list[UUID]:
         """Save a decision for the named rows, or for every held row in a statement.
 
-        "pending" clears an earlier decision.
+        "pending" clears an earlier decision, or every decision in a statement.
         """
         with (
             database_write_lock(self.database_path),
             open_database(self.database_path) as connection,
         ):
-            if transaction_ids is None:
+            if transaction_ids is None and decision == "pending":
+                selected = [
+                    row[0]
+                    for row in connection.execute(
+                        """
+                        SELECT raw_transaction_id FROM analytics.mart_reviewed_transactions
+                        WHERE import_run_id = ?
+                        ORDER BY source_ordinal
+                        """,
+                        [import_run_id],
+                    ).fetchall()
+                ]
+            elif transaction_ids is None:
                 selected = [
                     row[0]
                     for row in connection.execute(

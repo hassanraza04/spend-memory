@@ -28,7 +28,9 @@ An exact retry is idempotent through the document SHA-256 and parser identity. A
 
 dbt derives canonical amounts, directions, reconciliation controls, and analytics marts. Product totals, search, lenses, comparisons, and charts read `analytics.mart_transactions`, never an unreconciled raw import.
 
-One failed balance check holds every row of that statement. Held rows are listed in `analytics.mart_unverified_transactions` with a reason and stay out of every total. Accepting a row moves it into the trusted mart. Rows without a readable date, description, currency, or amount cannot be accepted, only dismissed. Decisions can be undone.
+Each printed balance is compared with the previous one plus every amount in between, so rows without their own balance are covered by the next one. A row that no later balance covers is held. The amount in the first row cannot be checked, because statements rarely give the importer an opening balance; that row is trusted when the rest of the statement agrees.
+
+One failed balance check holds every row of that statement. Held rows are listed in `analytics.mart_unverified_transactions` with a reason and stay out of every total. Accepting a row moves it into the trusted mart. Rows without a readable date, description, currency, or amount cannot be accepted, only dismissed. Every decision stays listed under Needs review, where it can be moved back.
 
 The models are views, so imports and decisions appear without a dbt run. dbt runs when the analytics sources change or the workspace is new, normally in the background at startup.
 
