@@ -30,7 +30,5 @@ __pycache__/
 apps/api/data/
 data/
 *.duckdb
-.superpowers/
 .agents/
-.codex/
 .DS_Store
