@@ -11,7 +11,8 @@ import numpy as np
 import pytest
 from spend_memory.ingestion.ocr import _picture, _tilt_degrees
 from spend_memory.ingestion.ocr_words import OcrWord
-from spend_memory.ingestion.page_image import INK, clean
+from spend_memory.ingestion.page_image import INK, clean, runs
+from spend_memory.ingestion.parsers.statement_pdf import StatementTablePdfParser
 from spend_memory.ingestion.second_look import (
     _Cell,
     _cells,
@@ -28,9 +29,11 @@ from evaluations.statement_coverage import CONDITIONS, score
 from evaluations.statement_layouts import (
     DEVELOPMENT_LAYOUTS,
     REGIONAL_LAYOUTS,
+    Col,
     Layout,
     draw_statement,
     layout_of_kind,
+    ledger,
     scan,
 )
 
@@ -195,6 +198,27 @@ def test_a_date_printed_with_wide_spaces_is_one_cell() -> None:
     assert [cell.text for cell in _cells(words, range(4), 0.0, 10)] == ["03 January 2026", "SHOP"]
 
 
+class _Reader(_Silent):
+    """A picture on which every cutting reads the same."""
+
+    def read(self, pixels: np.ndarray, characters: str = "") -> list[OcrWord]:
+        lines = runs((pixels < INK).any(axis=1), 2)
+        return [OcrWord(40, top, 100, bottom, "512.40", 0.9) for top, bottom in lines]
+
+
+def test_an_amount_under_a_garbled_line_is_read_again() -> None:
+    page = _paper()
+    words = []
+    for top in (100, 140, 180):
+        page[top : top + 12, 400:460] = 0
+        words.append(OcrWord(400, top, 460, top + 12, "512.40", 0.95))
+    words[2] = OcrWord(40, 180, 900, 192, "16JAN17JAN-HOMERENT", 0.0)
+
+    found = look_again(words, [_Reader(page)] * 3, 0.0)
+
+    assert [word.text for word in found] == ["512.40"] * 3
+
+
 def test_figures_that_cannot_be_read_again_are_doubtful() -> None:
     page = _paper()
     words = []
@@ -290,8 +314,35 @@ def test_an_unknown_text_column_does_not_hold_a_one_sided_statement(name: str, c
 def test_a_period_with_an_illegible_end_leaves_the_year_open() -> None:
     period = "Statement period 15 Dec 2025 to {} Feb 2026"
 
-    assert not DateReader(["20 Dec"], context=period.format("15")).is_doubtful("20 Dec")
-    assert DateReader(["20 Dec"], context=period.format("1$")).is_doubtful("20 Dec")
+    for end, is_open in (("1$", True), ("15", False)):
+        reader = DateReader(["20 Dec"], context=period.format(end), scanned=True)
+        assert reader.is_doubtful("20 Dec") is is_open
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Statement date 15 Feb 2026 - Page 1 of 2",
+        "Statement date 15 Feb 2026\nPlease pay by 10 Mar 2026 to avoid a fee of 30.00",
+        "Statement period 15 Dec 2025 to 15 Feb 2026\nPayment due 10 Mar 2026 - minimum 150.00",
+    ],
+)
+def test_ordinary_wording_after_a_date_does_not_open_the_year(line: str) -> None:
+    for scanned in (True, False):
+        assert not DateReader(["20 Dec"], context=line, scanned=scanned).is_doubtful("20 Dec")
+
+
+def test_an_unread_amount_beside_a_zero_is_not_dropped() -> None:
+    sides = [("10.00", "0.00"), ("0.00", "50.00"), ("", "0.00"), ("12.00", "0.00"), ("9.00", "0.00")]
+    rows = [
+        TableRow(date=f"1{day}/05/2026", description="SHOP", debit=debit, credit=credit)
+        for day, (debit, credit) in enumerate(sides)
+    ]
+
+    read = build_transactions(rows, context="Currency: AED", method="test", scanned=True)
+
+    assert [row.normalized_amount_text for row in read] == ["-1000", "5000", None, "-1200", "-900"]
+    assert read[2].extraction_confidence == 0
 
 
 @pytest.mark.parametrize(
@@ -368,6 +419,37 @@ def test_a_photo_that_is_misread_has_no_wrong_row_without_a_mark() -> None:
 
     assert result.reason is None
     assert result.wrong_unflagged == result.lost == 0
+
+
+_PLAIN = Layout(
+    "plain",
+    (Col("date", "Date", 40), Col("description", "Description", 130),
+     Col("debit", "Debit", 400, "right"), Col("credit", "Credit", 500, "right")),
+    "AED", "%d/%m/%Y", ("Statement of Account", "Account No 1012345678901", "Currency: AED"),
+    count=12, seed=321,
+)  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "layout",
+    [
+        replace(
+            _PLAIN,
+            columns=(_PLAIN.columns[0], Col("description", "Description", 91), *_PLAIN.columns[2:]),
+        ),
+        replace(_PLAIN, money=lambda minor: f"Rs.{minor / 100:,.2f}", currency="PKR", preamble=_PLAIN.preamble[:2]),
+        replace(_PLAIN, money=lambda minor: f"US${minor / 100:,.2f}", currency="USD", preamble=_PLAIN.preamble[:2]),
+        replace(_PLAIN, merchants={"NETFLIX.COM": "NETFLIX.COM USD 12.50", "UBER TRIP": "UBER TRIP @3.67"}),
+    ],
+    ids=["date close to the description", "Rs.", "US$", "numbers in descriptions"],
+)
+def test_a_clean_scan_of_an_ordinary_statement_is_not_held(layout: Layout) -> None:
+    rows = StatementTablePdfParser(currency=layout.currency).parse(scan(draw_statement(layout), dpi=200))
+
+    assert [(row.normalized_date_text, row.normalized_amount_text) for row in rows] == [
+        (entry.posted.isoformat(), str(entry.minor)) for entry in ledger(layout)
+    ]
+    assert not [row.source_text for row in rows if row.extraction_confidence <= 0.5]
 
 
 def test_every_condition_is_drawn_differently() -> None:
