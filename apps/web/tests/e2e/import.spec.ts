@@ -85,6 +85,8 @@ test("asks to clear the demo before importing from an open record", async ({ pag
   await resetDemo(page);
   await page.getByRole("link", { name: "Import", exact: true }).click();
   await expect(page.getByLabel("Choose a CSV or PDF")).toHaveCount(0);
+  await page.setViewportSize({ width: 320, height: 640 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 
   await page.getByRole("button", { name: "Clear demo data" }).click();
   await expect(page.getByText("Synthetic demo", { exact: true })).toHaveCount(0);
@@ -92,5 +94,17 @@ test("asks to clear the demo before importing from an open record", async ({ pag
   await page.getByRole("button", { name: "Import selected statement" }).click();
   await expect(page.getByText(/18 entries read from aed_january_2026\.csv/)).toBeVisible();
   await page.getByRole("link", { name: "All activity" }).click();
+  await expect(page.getByText(/18 trusted entries/)).toBeVisible();
+});
+
+test("a stale demo marker never deletes a real statement", async ({ page, freshRecord }) => {
+  await freshRecord();
+  await importStatement(page, fixturePath("source", "aed_january_2026.csv"), "?after=2026-01-01&before=2026-02-01");
+  await page.addInitScript(() => window.localStorage.setItem("spend-memory-demo-workspace", "true"));
+  await page.goto("/?view=all-activity&after=garbage");
+
+  await page.getByRole("button", { name: "Clear demo data" }).click();
+  await expect(page.getByText("This record holds your own statements, so nothing was deleted.")).toBeVisible();
+  await page.goto("/?view=all-activity");
   await expect(page.getByText(/18 trusted entries/)).toBeVisible();
 });
