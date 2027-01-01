@@ -11,8 +11,9 @@ from spend_memory.ingestion.ocr import (
     _read_scanned_pages_in_worker,
 )
 from spend_memory.ingestion.registry import ParserErrorCode, StatementParserError
-from spend_memory.ingestion.statement import build_transactions
+from spend_memory.ingestion.statement import TableRow, build_transactions
 from spend_memory.ingestion.table import Page, Word, group_lines, read_tables
+from spend_memory.ingestion.values import currency_decimals, find_currency
 
 _OCR_ERRORS = {
     OcrErrorCode.TIMEOUT: ParserErrorCode.TIME_LIMIT,
@@ -60,7 +61,7 @@ class StatementTablePdfParser:
         ]
         if unreadable:
             _scan(pdf, pages, unreadable)
-        rows = read_tables(pages).rows
+        rows = self._read(pages)
         pictures = [
             index
             for index, page in enumerate(pages)
@@ -69,7 +70,7 @@ class StatementTablePdfParser:
         if not rows and pictures:
             # Some scans carry a broken text layer, so read the picture instead.
             _scan(pdf, pages, pictures)
-            rows = read_tables(pages).rows
+            rows = self._read(pages)
         scanned = any(page.scanned for page in pages)
         if not rows:
             if scanned and sum(len(page.words) for page in pages) < _MIN_TEXT_WORDS:
@@ -77,13 +78,19 @@ class StatementTablePdfParser:
             raise StatementParserError(ParserErrorCode.NO_TABLE)
         return build_transactions(
             rows,
-            context="\n".join(
-                line.text for page in pages for line in group_lines(page.words)
-            ),
+            context=_text(pages),
             method="ocr:tesseract" if scanned else "embedded_text",
             currency=self.currency,
             scanned=scanned,
         )
+
+    def _read(self, pages: list[Page]) -> tuple[TableRow, ...]:
+        decimals = currency_decimals(self.currency or find_currency(_text(pages)))
+        return read_tables([replace(page, decimals=decimals) for page in pages]).rows
+
+
+def _text(pages: list[Page]) -> str:
+    return "\n".join(line.text for page in pages for line in group_lines(page.words))
 
 
 def _text_page(page: fitz.Page) -> Page:
