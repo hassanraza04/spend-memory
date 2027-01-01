@@ -332,6 +332,14 @@ def test_ordinary_wording_after_a_date_does_not_open_the_year(line: str) -> None
         assert not DateReader(["20 Dec"], context=line, scanned=scanned).is_doubtful("20 Dec")
 
 
+def test_a_number_read_as_a_year_does_not_date_the_statement() -> None:
+    texts = ["02 Jan", "03 Jan 24", "04 Jan", "05 Jan"]
+    reader = DateReader(texts, context="Statement period 15 Dec 2025 to 15 Feb 2026")
+
+    assert reader.read("04 Jan") == date(2026, 1, 4)
+    assert [reader.is_doubtful(text) for text in texts] == [False, True, False, False]
+
+
 def test_an_unread_amount_beside_a_zero_is_not_dropped() -> None:
     sides = [("10.00", "0.00"), ("0.00", "50.00"), ("", "0.00"), ("12.00", "0.00"), ("9.00", "0.00")]
     rows = [

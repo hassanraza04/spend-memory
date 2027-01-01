@@ -324,6 +324,10 @@ class DateReader:
     ) -> tuple[date | None, bool]:
         """Date the statement, and say whether its printed dates leave the year open."""
         in_rows = [value for parts in rows if (value := _build(parts, self._order, None))]
+        # "03 Jan" beside "24 HOUR GYM" reads as a date in 2024, among rows without a year.
+        self._has_stray_years = 0 < 2 * len(in_rows) < len(rows)
+        if self._has_stray_years:
+            in_rows = []
         if in_rows:
             return max(in_rows), False
         periods: list[date] = []
@@ -366,6 +370,7 @@ class DateReader:
         return any(
             self.assumed_order and parts.get("first")
             or self._is_year_doubtful and not parts.get("year")
+            or self._has_stray_years and parts.get("year")
             for parts in _matches(text)
         )
 
