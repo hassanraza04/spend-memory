@@ -17,3 +17,4 @@ data/
 analytics/.user.yml
 analytics/logs/
 analytics/target/
+.DS_Store
