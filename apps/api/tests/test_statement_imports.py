@@ -5,7 +5,10 @@ from pathlib import Path
 
 import duckdb
 import pytest
+from app.main import create_app
+from fastapi.testclient import TestClient
 from spend_memory.api.dependencies import LocalSettings, get_ingestion_service
+from spend_memory.ingestion.base import ParsedRawTransaction
 from spend_memory.ingestion.service import IngestionService
 from spend_memory.storage.repository import ImportRepositoryError
 
@@ -59,6 +62,83 @@ def test_asks_for_a_currency_then_imports_with_it(
 
     assert result.transaction_count == 2
     assert _query(service, "SELECT DISTINCT currency_text FROM raw_transactions") == [("GBP",)]
+
+
+def test_choosing_an_earlier_currency_again_makes_it_the_active_one(tmp_path: Path) -> None:
+    client = TestClient(create_app(tmp_path / "test.duckdb", tmp_path / "data"))
+
+    def upload(currency: str) -> bool:
+        response = client.post(
+            "/api/v1/imports",
+            files={"file": ("export.csv", CSV, "text/csv")},
+            data={"currency": currency},
+        )
+        assert response.status_code == 201
+        return response.json()["was_already_imported"]
+
+    assert [upload(currency) for currency in ("GBP", "USD", "GBP")] == [False, False, True]
+    with duckdb.connect(str(tmp_path / "test.duckdb"), read_only=True) as connection:
+        assert connection.execute(
+            "SELECT currency, count(*) FROM analytics.mart_unverified_transactions GROUP BY ALL"
+        ).fetchall() == [("GBP", 2)]
+        assert connection.execute(
+            "SELECT parser_version FROM import_runs WHERE is_active"
+        ).fetchall() == [("1.0+GBP",)]
+
+
+def test_a_statement_read_by_the_retired_ubl_parser_keeps_its_corrections(
+    service: IngestionService,
+) -> None:
+    upload = {
+        "document": draw_statement(DEVELOPMENT_LAYOUTS[0]),
+        "filename": "statement.pdf",
+        "declared_mime_type": "application/pdf",
+    }
+    original = service.repository.store_preparsed_document(
+        **upload,
+        parser_id="ubl-account-statement-pdf",
+        parser_version="1.1",
+        transactions=[
+            ParsedRawTransaction(
+                date_text="01-Jan-2026",
+                description_text="SHOP",
+                amount_text="5.00",
+                currency_text="PKR",
+                source_page=1,
+                source_row=1,
+                source_text="01-Jan-2026 SHOP 5.00",
+                extraction_method="embedded_text",
+                normalized_amount_text="-500",
+            )
+        ],
+    )
+    with duckdb.connect(str(service.repository.database_path)) as connection:
+        connection.execute(
+            "INSERT INTO transaction_reviews (raw_transaction_id, decision) "
+            "SELECT raw_transaction_id, 'accepted' FROM raw_transactions"
+        )
+
+    repeated = service.import_document(**upload)
+    _dbt_build(service.repository.database_path)
+
+    assert repeated == replace(original, was_already_imported=True)
+    assert _query(
+        service, "SELECT net_amount_minor, verification_status FROM analytics.mart_transactions"
+    ) == [(-500, "accepted")]
+
+
+def test_the_apps_own_csv_may_have_a_quoted_header(service: IngestionService) -> None:
+    result = service.import_document(
+        document=(
+            b'"transaction_id","posted_date","account_id","currency","amount_minor",'
+            b'"description","transaction_type"\n'
+            b"SYN-00001,2026-01-01,AED-SYNTH-001,AED,-1200,LUNCH,debit\n"
+        ),
+        filename="own.csv",
+        declared_mime_type="text/csv",
+    )
+
+    assert (result.parser_id, result.transaction_count) == ("canonical-csv", 1)
 
 
 def test_refuses_an_unknown_currency(service: IngestionService) -> None:

@@ -43,6 +43,7 @@ class ParserErrorCode(str, Enum):
     SCAN_UNREADABLE = "scan_unreadable"
     SCAN_TOO_LONG = "scan_too_long"
     OCR_UNAVAILABLE = "ocr_unavailable"
+    OCR_FAILED = "ocr_failed"
 
 
 class StatementParserError(Exception):
