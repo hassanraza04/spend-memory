@@ -277,8 +277,12 @@ _MONTH_YEAR = re.compile(rf"(?<!\d )(?<!\d)\b{_MONTH}[ ,\-]+(?P<year>20\d{{2}})\
 # "From June 2027 your statement will be paperless" does not date the statement.
 _FROM_DATE = re.compile(rf"\bfrom\W+(?:\d|{_MONTH}\b)", re.IGNORECASE)
 _SAME_STATEMENT = timedelta(days=60)
-# What follows the first date of a period whose last date is illegible.
-_OPEN_PERIOD = re.compile(r"\A\W*(?:to|until|till|through|[-–—])\W.*\d", re.IGNORECASE)
+# What follows the first date of a period whose last date was misread by OCR.
+_OPEN_PERIOD = re.compile(
+    rf"\A\W*(?:to|until|till|through|[-–—])\s*"
+    rf"(?:(?:\S{{1,4}}[ /.\-]+)?{_MONTH}\b|\S{{1,3}}[/.\-]\S{{1,3}}[/.\-]\S{{2,4}})",
+    re.IGNORECASE,
+)
 
 
 def _month_ends(line: str) -> list[date]:
@@ -294,8 +298,14 @@ class DateReader:
     """Resolve day/month order and missing years from the whole statement."""
 
     def __init__(
-        self, texts: Iterable[str], *, context: str = "", currency: str | None = None
+        self,
+        texts: Iterable[str],
+        *,
+        context: str = "",
+        currency: str | None = None,
+        scanned: bool = False,
     ) -> None:
+        self._scanned = scanned
         rows = [parts for text in texts for parts in _matches(text)]
         printed = [
             parts
@@ -318,7 +328,7 @@ class DateReader:
             return max(in_rows), False
         periods: list[date] = []
         others: list[date] = []
-        is_end_missing = False
+        is_end_missing = has_whole_period = False
         above = ""
         for line in context.splitlines():
             found = [
@@ -337,7 +347,9 @@ class DateReader:
             above = line
             if not found:
                 continue
-            if len(found) == 1 and _OPEN_PERIOD.search(_DATES_IN_TEXT.split(line)[-1]):
+            if is_range and not _OTHER_DATE.search(line):
+                has_whole_period = True
+            if self._scanned and len(found) == 1 and _OPEN_PERIOD.search(_DATES_IN_TEXT.split(line)[-1]):
                 is_end_missing = True
             if len(found) == 1 and _FROM_DATE.search(line):
                 names_statement = False
@@ -346,7 +358,7 @@ class DateReader:
             else:
                 others.extend(found)
         if periods:
-            return max(periods), is_end_missing or max(periods) - min(periods) > _SAME_STATEMENT
+            return max(periods), is_end_missing and not has_whole_period or max(periods) - min(periods) > _SAME_STATEMENT
         return max(others, default=None), True
 
     def is_doubtful(self, text: str) -> bool:
