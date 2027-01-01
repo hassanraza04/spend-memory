@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import argparse
+import json
+import os
 from collections import Counter
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import asdict, dataclass
+from pathlib import Path
 
 from spend_memory.ingestion.parsers.statement_pdf import StatementTablePdfParser
 from spend_memory.ingestion.registry import StatementParserError
@@ -13,6 +18,7 @@ from evaluations.statement_layouts import (
     Layout,
     draw_statement,
     ledger,
+    random_layout,
     scan,
 )
 
@@ -31,6 +37,7 @@ class Score:
     expected: int
     read: int
     exact: int
+    wrong_unflagged: int = 0
     reason: str | None = None
 
     @property
@@ -48,15 +55,84 @@ def score(layout: Layout, condition: str) -> Score:
     try:
         rows = StatementTablePdfParser().parse(document)
     except StatementParserError as error:
-        return Score(layout.name, condition, expected.total(), 0, 0, error.code.value)
+        return Score(layout.name, condition, expected.total(), 0, 0, reason=error.code.value)
     read = Counter(
         (row.normalized_date_text, row.normalized_amount_text, row.currency_text)
         for row in rows
     )
+    # A misread row is acceptable only when the importer marks it as doubtful.
+    unexplained = read - expected
+    sure = Counter(
+        (row.normalized_date_text, row.normalized_amount_text, row.currency_text)
+        for row in rows
+        if row.normalized_amount_text is not None
+        and row.normalized_date_text is not None
+        and row.extraction_confidence > 0.5
+    )
     return Score(
-        layout.name, condition, expected.total(), read.total(), (expected & read).total()
+        layout.name,
+        condition,
+        expected.total(),
+        read.total(),
+        (expected & read).total(),
+        (unexplained & sure).total(),
     )
 
 
 def score_all(layouts: Sequence[Layout], conditions: Sequence[str]) -> list[Score]:
     return [score(layout, condition) for condition in conditions for layout in layouts]
+
+
+def _score_seed(job: tuple[int, str]) -> Score:
+    seed, condition = job
+    return score(random_layout(seed), condition)
+
+
+def summarise(scores: Sequence[Score]) -> dict[str, dict[str, int]]:
+    """Total the scores for each condition."""
+    summary: dict[str, dict[str, int]] = {}
+    for item in scores:
+        totals = summary.setdefault(
+            item.condition,
+            {
+                "statements": 0,
+                "fully_read": 0,
+                "refused": 0,
+                "rows": 0,
+                "exact_rows": 0,
+                "wrong_rows_not_flagged": 0,
+            },
+        )
+        totals["statements"] += 1
+        totals["fully_read"] += item.is_complete
+        totals["refused"] += item.reason is not None
+        totals["rows"] += item.expected
+        totals["exact_rows"] += item.exact
+        totals["wrong_rows_not_flagged"] += item.wrong_unflagged
+    return summary
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--first-seed", type=int, default=1000)
+    parser.add_argument("--layouts", type=int, default=30)
+    parser.add_argument("--conditions", nargs="+", choices=CONDITIONS, default=list(CONDITIONS))
+    parser.add_argument("--output", type=Path)
+    options = parser.parse_args()
+    seeds = range(options.first_seed, options.first_seed + options.layouts)
+    jobs = [(seed, condition) for condition in options.conditions for seed in seeds]
+    with ProcessPoolExecutor(max_workers=os.cpu_count()) as pool:
+        scores = list(pool.map(_score_seed, jobs))
+    report = {
+        "first_seed": options.first_seed,
+        "layouts": options.layouts,
+        "summary": summarise(scores),
+        "incomplete": [asdict(item) for item in scores if not item.is_complete],
+    }
+    if options.output:
+        options.output.write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps(report["summary"], indent=2))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,255 @@
+{
+  "first_seed": 2000,
+  "summary": {
+    "text PDF": {
+      "statements": 300,
+      "fully_read": 300,
+      "refused": 0,
+      "rows": 4695,
+      "exact_rows": 4695,
+      "wrong_rows_not_flagged": 0
+    },
+    "clean scan": {
+      "statements": 40,
+      "fully_read": 34,
+      "refused": 0,
+      "rows": 611,
+      "exact_rows": 602,
+      "wrong_rows_not_flagged": 0
+    },
+    "tilted scan": {
+      "statements": 40,
+      "fully_read": 33,
+      "refused": 1,
+      "rows": 611,
+      "exact_rows": 595,
+      "wrong_rows_not_flagged": 0
+    },
+    "poor scan": {
+      "statements": 40,
+      "fully_read": 29,
+      "refused": 4,
+      "rows": 611,
+      "exact_rows": 547,
+      "wrong_rows_not_flagged": 1
+    }
+  },
+  "incomplete": [
+    {
+      "layout": "random 2003",
+      "condition": "clean scan",
+      "expected": 14,
+      "read": 14,
+      "exact": 13,
+      "wrong_unflagged": 0,
+      "reason": null
+    },
+    {
+      "layout": "random 2008",
+      "condition": "clean scan",
+      "expected": 10,
+      "read": 10,
+      "exact": 8,
+      "wrong_unflagged": 0,
+      "reason": null
+    },
+    {
+      "layout": "random 2022",
+      "condition": "clean scan",
+      "expected": 20,
+      "read": 20,
+      "exact": 18,
+      "wrong_unflagged": 0,
+      "reason": null
+    },
+    {
+      "layout": "random 2029",
+      "condition": "clean scan",
+      "expected": 18,
+      "read": 18,
+      "exact": 17,
+      "wrong_unflagged": 0,
+      "reason": null
+    },
+    {
+      "layout": "random 2033",
+      "condition": "clean scan",
+      "expected": 8,
+      "read": 8,
+      "exact": 7,
+      "wrong_unflagged": 0,
+      "reason": null
+    },
+    {
+      "layout": "random 2036",
+      "condition": "clean scan",
+      "expected": 12,
+      "read": 12,
+      "exact": 10,
+      "wrong_unflagged": 0,
+      "reason": null
+    },
+    {
+      "layout": "random 2010",
+      "condition": "tilted scan",
+      "expected": 14,
+      "read": 14,
+      "exact": 13,
+      "wrong_unflagged": 0,
+      "reason": null
+    },
+    {
+      "layout": "random 2013",
+      "condition": "tilted scan",
+      "expected": 11,
+      "read": 11,
+      "exact": 10,
+      "wrong_unflagged": 0,
+      "reason": null
+    },
+    {
+      "layout": "random 2015",
+      "condition": "tilted scan",
+      "expected": 24,
+      "read": 24,
+      "exact": 23,
+      "wrong_unflagged": 0,
+      "reason": null
+    },
+    {
+      "layout": "random 2020",
+      "condition": "tilted scan",
+      "expected": 20,
+      "read": 19,
+      "exact": 18,
+      "wrong_unflagged": 0,
+      "reason": null
+    },
+    {
+      "layout": "random 2028",
+      "condition": "tilted scan",
+      "expected": 8,
+      "read": 0,
+      "exact": 0,
+      "wrong_unflagged": 0,
+      "reason": "rows_unreadable"
+    },
+    {
+      "layout": "random 2029",
+      "condition": "tilted scan",
+      "expected": 18,
+      "read": 18,
+      "exact": 17,
+      "wrong_unflagged": 0,
+      "reason": null
+    },
+    {
+      "layout": "random 2036",
+      "condition": "tilted scan",
+      "expected": 12,
+      "read": 10,
+      "exact": 10,
+      "wrong_unflagged": 0,
+      "reason": null
+    },
+    {
+      "layout": "random 2004",
+      "condition": "poor scan",
+      "expected": 9,
+      "read": 0,
+      "exact": 0,
+      "wrong_unflagged": 0,
+      "reason": "rows_unreadable"
+    },
+    {
+      "layout": "random 2007",
+      "condition": "poor scan",
+      "expected": 13,
+      "read": 13,
+      "exact": 12,
+      "wrong_unflagged": 1,
+      "reason": null
+    },
+    {
+      "layout": "random 2010",
+      "condition": "poor scan",
+      "expected": 14,
+      "read": 14,
+      "exact": 12,
+      "wrong_unflagged": 0,
+      "reason": null
+    },
+    {
+      "layout": "random 2013",
+      "condition": "poor scan",
+      "expected": 11,
+      "read": 0,
+      "exact": 0,
+      "wrong_unflagged": 0,
+      "reason": "rows_unreadable"
+    },
+    {
+      "layout": "random 2017",
+      "condition": "poor scan",
+      "expected": 15,
+      "read": 15,
+      "exact": 14,
+      "wrong_unflagged": 0,
+      "reason": null
+    },
+    {
+      "layout": "random 2021",
+      "condition": "poor scan",
+      "expected": 17,
+      "read": 0,
+      "exact": 0,
+      "wrong_unflagged": 0,
+      "reason": "rows_unreadable"
+    },
+    {
+      "layout": "random 2022",
+      "condition": "poor scan",
+      "expected": 20,
+      "read": 20,
+      "exact": 18,
+      "wrong_unflagged": 0,
+      "reason": null
+    },
+    {
+      "layout": "random 2023",
+      "condition": "poor scan",
+      "expected": 15,
+      "read": 0,
+      "exact": 0,
+      "wrong_unflagged": 0,
+      "reason": "rows_unreadable"
+    },
+    {
+      "layout": "random 2027",
+      "condition": "poor scan",
+      "expected": 20,
+      "read": 20,
+      "exact": 19,
+      "wrong_unflagged": 0,
+      "reason": null
+    },
+    {
+      "layout": "random 2028",
+      "condition": "poor scan",
+      "expected": 8,
+      "read": 5,
+      "exact": 4,
+      "wrong_unflagged": 0,
+      "reason": null
+    },
+    {
+      "layout": "random 2037",
+      "condition": "poor scan",
+      "expected": 20,
+      "read": 19,
+      "exact": 19,
+      "wrong_unflagged": 0,
+      "reason": null
+    }
+  ]
+}
