@@ -22,6 +22,7 @@ class OcrErrorCode(str, Enum):
     IMAGE_PIXELS = "ocr_image_pixels"
     TIMEOUT = "ocr_timeout"
     ENGINE = "ocr_engine"
+    NOT_INSTALLED = "ocr_not_installed"
     ENCRYPTED_PDF = "ocr_encrypted_pdf"
     MALFORMED_PDF = "ocr_malformed_pdf"
 
@@ -201,6 +202,8 @@ def _run_tesseract(
         )
     except subprocess.TimeoutExpired:
         raise OcrError(OcrErrorCode.TIMEOUT) from None
+    except FileNotFoundError:
+        raise OcrError(OcrErrorCode.NOT_INSTALLED) from None
     except OSError:
         raise OcrError(OcrErrorCode.ENGINE) from None
     if completed.returncode:

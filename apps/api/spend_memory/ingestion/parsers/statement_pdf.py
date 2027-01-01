@@ -18,7 +18,8 @@ from spend_memory.ingestion.values import currency_decimals, find_currency
 _OCR_ERRORS = {
     OcrErrorCode.TIMEOUT: ParserErrorCode.TIME_LIMIT,
     OcrErrorCode.PAGE_LIMIT: ParserErrorCode.SCAN_TOO_LONG,
-    OcrErrorCode.ENGINE: ParserErrorCode.OCR_UNAVAILABLE,
+    OcrErrorCode.NOT_INSTALLED: ParserErrorCode.OCR_UNAVAILABLE,
+    OcrErrorCode.ENGINE: ParserErrorCode.OCR_FAILED,
 }
 _MIN_TEXT_WORDS = 12
 _MIN_READABLE_SHARE = 0.85
