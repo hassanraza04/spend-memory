@@ -1,6 +1,6 @@
 # Spend Memory
 
-Spend Memory turns bank statements into a searchable transaction history on your own computer. Every total links back to the statement rows behind it.
+Spend Memory turns bank statements into a searchable transaction history on your own computer. Every transaction can be traced to the statement row it came from.
 
 ![Monthly overview using demo data](docs/images/this-month.png)
 
@@ -14,8 +14,8 @@ It is a portfolio project, not a production financial service. Statements are pa
 - Searches by description, account, category, amount, date and currency.
 - Groups merchants and people, and lets you correct names and categories.
 - Flags recurring payments, possible duplicates and unusual spending.
-- Compares two months and lists the transactions behind the change.
-- Exports the current view as CSV.
+- Compares a month with the one before and shows what drove the change.
+- Exports your transactions as CSV.
 
 | Search and filter activity | Trace an entry to its source row |
 | --- | --- |
@@ -37,7 +37,7 @@ Import works by layout, not by bank. **No real bank statement has been tested**,
 | Scanned PDF with a transaction table | Yes, through local OCR, in English. Expect some misread, held or missing rows. |
 | Credit card statement with a transaction table | Yes |
 | Bank CSV export | Yes, with common column names and any delimiter. Tested, but not part of the accuracy figures. |
-| Spend Memory CSV | Yes, in the [documented format](sample_data/DATASET.md#canonical-csv-format) |
+| Spend Memory CSV | Yes, in the [documented format](sample_data/DATASET.md#canonical-csv-format). AED and PKR only. |
 | Statement that does not name its currency | Yes. The app asks you to choose one. |
 | Screenshots and app lists without a table | No |
 
@@ -45,7 +45,8 @@ Files can be up to 20 MB, and scans up to 40 pages. A statement that cannot be r
 
 Know these limits before relying on a total:
 
-- On a scan without a balance column, a misread digit can go unnoticed and rows can be lost.
+- Without a running balance or an account number, every entry waits for review and counts in no total until you accept it. This includes most credit card statements and Spend Memory CSV files. You can accept a whole statement at once.
+- Scans can lose rows. Without a balance column, a lost row or a misread digit can go unnoticed.
 - The amount in the oldest row is not checked unless the statement prints an earlier balance.
 - One balance that does not add up holds every entry in that statement.
 
@@ -96,7 +97,7 @@ More detail: [architecture](docs/architecture.md), [data model](docs/data-model.
 
 There is no accuracy figure for real statements. These results come from randomly drawn, made-up layouts, produced by the same generator used while building the reader. Each text PDF figure covers 300 statements (4,789 rows), and each scan figure covers 40 statements (658 rows).
 
-Rows read exactly right, counting date, signed amount and currency:
+Rows read exactly right, counting date, signed amount and currency. Percentages are rounded down.
 
 | Statement type | Text PDF | Clean scan | Tilted scan | Poor scan |
 | --- | ---: | ---: | ---: | ---: |
@@ -105,7 +106,7 @@ Rows read exactly right, counting date, signed amount and currency:
 | Credit card without a balance column | 99.5% | 93.9% | 93.6% | 77.5% |
 | Account that does not name its currency | 100% | 91.3% | 95.5% | 89.3% |
 
-Rows from refused statements count as not read. On scans, some errors are not flagged: up to 5 wrong rows and 15 lost rows in a single test of 658. The text PDF tests had no lost rows and no unflagged wrong rows. The [coverage report](evaluations/artifacts/STATEMENT_COVERAGE.md) has every count, the limits and the commands to measure it again.
+Rows from refused statements count as not read. Scans can also go wrong without a warning. The worst single test of 658 rows had 5 wrong rows that were not flagged, and the worst for missing rows lost 15. The text PDF tests had no lost rows and no unflagged wrong rows. The [coverage report](evaluations/artifacts/STATEMENT_COVERAGE.md) has every count, the limits and the commands to measure it again.
 
 Merchant matching, recurring payments, duplicates and search have only small hand-written checks of 3 to 5 records. The [evaluation report](evaluations/artifacts/REPORT.md) lists them. They catch regressions and do not measure accuracy.
 
