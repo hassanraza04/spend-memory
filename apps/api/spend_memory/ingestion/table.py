@@ -585,8 +585,14 @@ def _settle_body(
         if not header.of(role) and not (role != columns.BALANCE and header.of(columns.AMOUNT))
     ]
     unknown = [column for column in header.of(columns.UNKNOWN) if _holds_numbers(lines, column, header)]
+    # "1234" under "Card" is no amount where the amounts print cents.
+    prints_cents = any(_CENTS.search(row.debit_or_credit()) for row in rows)
+    has_amounts = any(
+        not prints_cents or _holds_numbers(lines, column, header, with_cents=True)
+        for column in unknown
+    )
     if not missing or not unknown:
-        if header.is_guessed or header.of(columns.UNKNOWN):
+        if header.is_guessed or has_amounts:
             _doubt_lone_side(rows, header)
         return rows, header
 
@@ -615,7 +621,8 @@ def _settle_body(
             candidate = _read_named(lines, _without_unknown(guess), page)
             if quality(candidate) > best:
                 rows, best, settled = candidate, quality(candidate), guess
-    _doubt_lone_side(rows, settled)
+    if settled.is_guessed or has_amounts:
+        _doubt_lone_side(rows, settled)
     return rows, settled
 
 
@@ -637,10 +644,13 @@ def _without_unknown(header: _Header) -> _Header:
     )
 
 
-def _holds_numbers(lines: Sequence[Line], column: Column, header: _Header) -> bool:
+def _holds_numbers(
+    lines: Sequence[Line], column: Column, header: _Header, *, with_cents: bool = False
+) -> bool:
     """Whether numbers stand under this heading, or nearer to it than to any other."""
     return any(
         token.kind == "money"
+        and (not with_cents or _CENTS.search(token.text))
         and (
             token.x1 > column.x0
             and token.x0 < column.x1
@@ -870,8 +880,11 @@ def _place(
             )
             if role in cells:
                 role, has_second_amount = None, True
-        elif last_role and (mark := _direction_mark(token.text, scanned=page.scanned)):
-            cells[last_role].append(mark)
+        elif last_role and re.fullmatch(r"(?:CR|DR)\.?", token.text, re.IGNORECASE):
+            cells[last_role].append(token.text)
+            continue
+        elif last_role and page.scanned and re.fullmatch(r"[A-Z0]R\.?", token.text):
+            has_second_amount = True  # CR or DR, and nothing shows which.
             continue
         if role is None:
             role = _text_role(token, header)
@@ -905,13 +918,6 @@ def _place(
             for column in header.of(columns.DATE)
         ),
     )
-
-
-def _direction_mark(text: str, *, scanned: bool) -> str:
-    """CR or DR beside an amount. On a scan the D can read as an O."""
-    if scanned and re.fullmatch(r"[O0]R\.?", text):
-        return "DR"
-    return text if re.fullmatch(r"(?:CR|DR)\.?", text, re.IGNORECASE) else ""
 
 
 _AMOUNTS = (columns.DEBIT, columns.CREDIT, columns.AMOUNT)
@@ -1009,6 +1015,9 @@ def _assemble(lines: Sequence[_ReadLine], page: Page, height: float) -> list[Tab
         # On a tilted scan it may belong to the row above or below.
         for row in borrowed:
             row.is_doubtful = True
+    for row in rows:
+        if page.scanned and re.search(r"\d[.,]\d{2}\b(?![.,/]\d)", row.description):
+            row.is_doubtful = True  # It may be the amount of a row that was not recognised.
     for row in reversed(rows):
         if not row.date_is_carried:
             if row.debit_or_credit():
