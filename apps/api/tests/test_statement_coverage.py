@@ -1,4 +1,6 @@
-from evaluations.statement_coverage import Score, score, summarise
+from collections import Counter
+
+from evaluations.statement_coverage import Score, _count_lost, score, summarise
 from evaluations.statement_layouts import DEVELOPMENT_LAYOUTS
 
 
@@ -26,3 +28,12 @@ def test_the_summary_counts_refused_statements_as_rows_not_read() -> None:
         "wrong_rows_not_flagged": 0,
         "asked_for_currency": 0,
     }
+
+
+def test_an_extra_row_does_not_hide_a_lost_one() -> None:
+    missing = Counter([("2026-01-13", "-500", "AED"), ("2026-01-14", "-700", "AED")])
+    misread = ("2026-01-13", "-50", "AED")
+
+    assert _count_lost(missing, Counter([misread])) == 1
+    assert _count_lost(missing, Counter([misread, (None, "-900", "AED")])) == 1
+    assert _count_lost(missing, Counter([misread, (None, "700", "AED")])) == 0

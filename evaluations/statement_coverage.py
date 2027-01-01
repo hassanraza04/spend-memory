@@ -30,6 +30,8 @@ CONDITIONS: dict[str, Callable[[bytes], bytes]] = {
     "poor scan": lambda document: scan(document, dpi=150, blur=0.7, noise=12, quality=50),
 }
 
+_Row = tuple[str | None, str | None, str | None]
+
 
 @dataclass(frozen=True)
 class Score:
@@ -43,15 +45,31 @@ class Score:
     asked_currency: bool = False
     kind: str = ""
     reason: str | None = None
+    lost: int = 0  # rows missing from a statement that was otherwise accepted
 
     @property
     def is_complete(self) -> bool:
+        """Every row exactly right, and none added."""
         return self.exact == self.expected == self.read
 
-    @property
-    def lost(self) -> int:
-        """Rows missing from a statement that was otherwise accepted."""
-        return 0 if self.reason else max(0, self.expected - self.read)
+
+def _count_lost(missing: Counter[_Row], unexplained: Counter[_Row]) -> int:
+    """Count the missing rows that no misread row stands for.
+
+    A misread row stands for a missing one when they share a date or an amount.
+    """
+    left = list(unexplained.elements())
+    lost = 0
+    for posted, amount, _ in missing.elements():
+        match = next((row for row in left if row[0] == posted and row[0]), None) or next(
+            (row for row in left if row[1] is not None and row[1].lstrip("-") == amount.lstrip("-")),
+            None,
+        )
+        if match is None:
+            lost += 1
+        else:
+            left.remove(match)
+    return lost
 
 
 def score(layout: Layout, condition: str, kind: str = "") -> Score:
@@ -100,6 +118,7 @@ def score(layout: Layout, condition: str, kind: str = "") -> Score:
         held=read.total() - sure.total(),
         asked_currency=asked_currency,
         kind=kind,
+        lost=_count_lost(expected - read, unexplained),
     )
 
 
