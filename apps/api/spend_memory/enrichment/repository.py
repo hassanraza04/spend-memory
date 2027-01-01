@@ -359,7 +359,7 @@ class EnrichmentRepository:
                         transactions.original_filename, transactions.source_ordinal,
                         transactions.source_page, transactions.source_row,
                         transactions.source_text, transactions.extraction_confidence,
-                        counterparties.label
+                        counterparties.label, transactions.verification_status
                     FROM analytics.mart_transactions AS transactions
                     LEFT JOIN categories ON transactions.category_id = categories.category_id
                     LEFT JOIN merchants ON transactions.merchant_id = merchants.merchant_id
@@ -393,13 +393,14 @@ class EnrichmentRepository:
                 extraction_confidence=extraction_confidence,
                 counterparty_label=counterparty_label,
                 merchant_id=merchant_id,
+                verification=verification,
             )
             for (
                 raw_transaction_id, account_identity, transaction_date, description, currency,
                 amount_minor, direction, category_id, category_label, merchant_id,
                 merchant_name, state,
                 source_document, source_ordinal, source_page, source_row, source_text,
-                extraction_confidence, counterparty_label,
+                extraction_confidence, counterparty_label, verification,
             ) in rows
         ]
 

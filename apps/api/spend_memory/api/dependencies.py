@@ -24,6 +24,7 @@ from spend_memory.storage.database import (
     workspace_job,
 )
 from spend_memory.storage.repository import ImportRepository
+from spend_memory.verification import VerificationRepository
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +118,12 @@ def get_enrichment_repository(
     settings: Annotated[LocalSettings, Depends(get_local_settings)],
 ) -> EnrichmentRepository:
     return EnrichmentRepository(settings.database_path)
+
+
+def get_verification_repository(
+    settings: Annotated[LocalSettings, Depends(get_local_settings)],
+) -> VerificationRepository:
+    return VerificationRepository(settings.database_path)
 
 
 def get_local_workspace_refresh(
