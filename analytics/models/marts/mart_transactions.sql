@@ -29,16 +29,15 @@ select
   annotation.merchant_id,
   override.category_id as category_id,
   cast(null as varchar) as recurring_group_id, -- Review candidates are not confirmed facts.
-  coalesce(annotation.enrichment_version, 'unavailable') as enrichment_version
+  coalesce(annotation.enrichment_version, 'unavailable') as enrichment_version,
+  verification.verification_status,
+  verification.verification_reason
 from {{ ref('stg_transactions') }} as transactions
-join {{ ref('int_import_reconciliation') }} as reconciliation
-  on transactions.import_run_id = reconciliation.import_run_id
-  and transactions.account_identity = reconciliation.account_identity
-  and transactions.currency = reconciliation.currency
+join {{ ref('int_transaction_verification') }} as verification
+  on transactions.raw_transaction_id = verification.raw_transaction_id
 left join {{ source('spend_memory', 'transaction_merchant_annotations') }} as annotation
   on transactions.raw_transaction_id = annotation.raw_transaction_id
   and annotation.resolution_status = 'confirmed'
 left join {{ source('spend_memory', 'transaction_category_overrides') }} as override
   on transactions.raw_transaction_id = override.raw_transaction_id
-where transactions.is_valid
-  and reconciliation.reconciliation_status = 'reconciled'
+where verification.verification_status in ('verified', 'accepted')

@@ -11,6 +11,7 @@ with active_runs as (
     import_run_id,
     account_identity,
     currency,
+    count(*) as transaction_count,
     coalesce(sum(net_amount_minor), 0)::bigint as net_amount_minor
   from {{ ref('stg_transactions') }}
   group by import_run_id, account_identity, currency
@@ -20,6 +21,7 @@ with active_runs as (
     active_runs.original_filename,
     transaction_totals.account_identity,
     transaction_totals.currency,
+    coalesce(transaction_totals.transaction_count, 0) as transaction_count,
     coalesce(transaction_totals.net_amount_minor, 0)::bigint as net_amount_minor
   from active_runs
   left join transaction_totals
