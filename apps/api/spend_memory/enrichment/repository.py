@@ -28,7 +28,12 @@ from spend_memory.enrichment.models import (
 from spend_memory.enrichment.normalization import normalize_descriptor
 from spend_memory.enrichment.periods import PeriodRow
 from spend_memory.enrichment.search import SearchRow, search_transactions
-from spend_memory.storage.repository import apply_migrations, database_write_lock
+from spend_memory.storage.database import (
+    database_write_lock,
+    insert_rows,
+    open_database,
+)
+from spend_memory.storage.repository import apply_migrations
 
 if TYPE_CHECKING:
     from spend_memory.enrichment.service import RefreshResult
@@ -106,7 +111,7 @@ class EnrichmentRepository:
         return merchant
 
     def get_merchant(self, merchant_id: UUID) -> Merchant | None:
-        with duckdb.connect(str(self.database_path), read_only=True) as connection:
+        with open_database(self.database_path) as connection:
             row = connection.execute(
                 "SELECT merchant_id, merchant_name FROM merchants WHERE merchant_id = ?",
                 [merchant_id],
@@ -139,7 +144,7 @@ class EnrichmentRepository:
     ) -> None:
         with (
             database_write_lock(self.database_path),
-            duckdb.connect(str(self.database_path)) as connection,
+            open_database(self.database_path) as connection,
         ):
             connection.execute("BEGIN TRANSACTION")
             try:
@@ -154,21 +159,19 @@ class EnrichmentRepository:
                     if trusted is None:
                         raise ValueError("trusted_transaction_required")
                 if raw_transaction_ids:
-                    connection.executemany(
-                        """
-                        INSERT INTO transaction_counterparty_assignments (
-                            transaction_counterparty_assignment_id,
-                            raw_transaction_id,
-                            counterparty_id
-                        ) VALUES (?, ?, ?)
-                        ON CONFLICT (raw_transaction_id) DO UPDATE SET
-                            counterparty_id = excluded.counterparty_id,
-                            confirmed_at = now()
-                        """,
+                    insert_rows(
+                        connection,
+                        "transaction_counterparty_assignments",
+                        (
+                            "transaction_counterparty_assignment_id",
+                            "raw_transaction_id",
+                            "counterparty_id",
+                        ),
                         [
                             [uuid4(), raw_transaction_id, counterparty_id]
-                            for raw_transaction_id in raw_transaction_ids
+                            for raw_transaction_id in dict.fromkeys(raw_transaction_ids)
                         ],
+                        "ON CONFLICT (raw_transaction_id) DO UPDATE SET counterparty_id = excluded.counterparty_id, confirmed_at = now()",
                     )
                 connection.execute("COMMIT")
             except BaseException:
@@ -176,7 +179,7 @@ class EnrichmentRepository:
                 raise
 
     def find_counterparty(self, descriptor: str) -> Counterparty | None:
-        with duckdb.connect(str(self.database_path), read_only=True) as connection:
+        with open_database(self.database_path) as connection:
             row = connection.execute(
                 """
                 SELECT counterparties.counterparty_id, counterparties.label
@@ -189,7 +192,7 @@ class EnrichmentRepository:
         return None if row is None else Counterparty(*row)
 
     def apply_counterparty_aliases(self, transactions: list[TrustedTransaction]) -> None:
-        with duckdb.connect(str(self.database_path), read_only=True) as connection:
+        with open_database(self.database_path) as connection:
             aliases = dict(connection.execute(
                 "SELECT normalized_descriptor, counterparty_id FROM counterparty_aliases"
             ).fetchall())
@@ -202,20 +205,22 @@ class EnrichmentRepository:
             return
         with (
             database_write_lock(self.database_path),
-            duckdb.connect(str(self.database_path)) as connection,
+            open_database(self.database_path) as connection,
         ):
-            connection.executemany(
-                """
-                INSERT INTO transaction_counterparty_assignments (
-                    transaction_counterparty_assignment_id, raw_transaction_id, counterparty_id
-                ) VALUES (?, ?, ?)
-                ON CONFLICT (raw_transaction_id) DO NOTHING
-                """,
+            insert_rows(
+                connection,
+                "transaction_counterparty_assignments",
+                (
+                    "transaction_counterparty_assignment_id",
+                    "raw_transaction_id",
+                    "counterparty_id",
+                ),
                 rows,
+                "ON CONFLICT (raw_transaction_id) DO NOTHING",
             )
 
     def list_counterparties(self) -> list[Counterparty]:
-        with duckdb.connect(str(self.database_path), read_only=True) as connection:
+        with open_database(self.database_path) as connection:
             rows = connection.execute(
                 "SELECT counterparty_id, label FROM counterparties ORDER BY label, counterparty_id"
             ).fetchall()
@@ -223,7 +228,7 @@ class EnrichmentRepository:
 
     def list_counterparty_assignments(self) -> dict[UUID, UUID]:
         try:
-            with duckdb.connect(str(self.database_path), read_only=True) as connection:
+            with open_database(self.database_path) as connection:
                 rows = connection.execute(
                     """
                     SELECT assignments.raw_transaction_id, assignments.counterparty_id
@@ -243,7 +248,7 @@ class EnrichmentRepository:
         self, counterparty_id: UUID
     ) -> list[TrustedTransaction]:
         try:
-            with duckdb.connect(str(self.database_path), read_only=True) as connection:
+            with open_database(self.database_path) as connection:
                 rows = connection.execute(
                     """
                     SELECT transactions.raw_transaction_id, transactions.account_identity,
@@ -286,7 +291,7 @@ class EnrichmentRepository:
         ]
 
     def get_counterparty(self, counterparty_id: UUID) -> Counterparty | None:
-        with duckdb.connect(str(self.database_path), read_only=True) as connection:
+        with open_database(self.database_path) as connection:
             row = connection.execute(
                 "SELECT counterparty_id, label FROM counterparties WHERE counterparty_id = ?",
                 [counterparty_id],
@@ -316,7 +321,7 @@ class EnrichmentRepository:
                 conditions.append(condition)
                 values.append(value)
         try:
-            with duckdb.connect(str(self.database_path), read_only=True) as connection:
+            with open_database(self.database_path) as connection:
                 rows = connection.execute(
                     """
                     SELECT checks.raw_transaction_id, checks.transaction_date,
@@ -327,7 +332,7 @@ class EnrichmentRepository:
                       ON checks.raw_transaction_id = transactions.raw_transaction_id
                     WHERE """ + " AND ".join(conditions) + """
                     ORDER BY checks.account_identity, checks.currency,
-                        checks.transaction_date, checks.source_ordinal,
+                        checks.transaction_date, checks.balance_position,
                         checks.raw_transaction_id
                     """,
                     values,
@@ -341,7 +346,7 @@ class EnrichmentRepository:
 
     def _list_search_rows(self, insight_state: str) -> list[SearchRow]:
         try:
-            with duckdb.connect(str(self.database_path)) as connection:
+            with open_database(self.database_path) as connection:
                 rows = connection.execute(
                     """
                     SELECT transactions.raw_transaction_id, transactions.account_identity,
@@ -403,7 +408,7 @@ class EnrichmentRepository:
     ) -> None:
         with (
             database_write_lock(self.database_path),
-            duckdb.connect(str(self.database_path)) as connection,
+            open_database(self.database_path) as connection,
         ):
             connection.execute("BEGIN TRANSACTION")
             try:
@@ -452,7 +457,7 @@ class EnrichmentRepository:
         )
 
     def find_confirmed_alias(self, descriptor: str) -> Merchant | None:
-        with duckdb.connect(str(self.database_path), read_only=True) as connection:
+        with open_database(self.database_path) as connection:
             row = connection.execute(
                 """
                 SELECT merchants.merchant_id, merchants.merchant_name
@@ -463,8 +468,18 @@ class EnrichmentRepository:
             ).fetchone()
         return None if row is None else Merchant(*row)
 
+    def confirmed_aliases(self) -> dict[str, Merchant]:
+        with open_database(self.database_path) as connection:
+            rows = connection.execute(
+                """
+                SELECT normalized_descriptor, merchants.merchant_id, merchants.merchant_name
+                FROM merchant_aliases JOIN merchants USING (merchant_id)
+                """
+            ).fetchall()
+        return {alias: Merchant(merchant_id, name) for alias, merchant_id, name in rows}
+
     def confirmed_merchant_candidates(self) -> list[tuple[Merchant, str]]:
-        with duckdb.connect(str(self.database_path), read_only=True) as connection:
+        with open_database(self.database_path) as connection:
             rows = connection.execute(
                 """
                 SELECT merchants.merchant_id, merchants.merchant_name,
@@ -480,7 +495,7 @@ class EnrichmentRepository:
         ]
 
     def confirmed_merchant_currencies(self) -> set[tuple[UUID, str]]:
-        with duckdb.connect(str(self.database_path), read_only=True) as connection:
+        with open_database(self.database_path) as connection:
             rows = connection.execute(
                 "SELECT merchant_id, currency FROM merchant_currency_observations"
             ).fetchall()
@@ -495,7 +510,7 @@ class EnrichmentRepository:
         return category
 
     def get_category(self, category_id: UUID) -> Category | None:
-        with duckdb.connect(str(self.database_path), read_only=True) as connection:
+        with open_database(self.database_path) as connection:
             row = connection.execute(
                 "SELECT category_id, category_label FROM categories WHERE category_id = ?",
                 [category_id],
@@ -503,7 +518,7 @@ class EnrichmentRepository:
         return None if row is None else Category(*row)
 
     def list_categories(self) -> list[Category]:
-        with duckdb.connect(str(self.database_path)) as connection:
+        with open_database(self.database_path) as connection:
             rows = connection.execute(
                 "SELECT category_id, category_label FROM categories ORDER BY category_label, category_id"
             ).fetchall()
@@ -564,7 +579,7 @@ class EnrichmentRepository:
         )
 
     def find_merchant_category(self, merchant_id: UUID) -> Category | None:
-        with duckdb.connect(str(self.database_path), read_only=True) as connection:
+        with open_database(self.database_path) as connection:
             row = connection.execute(
                 """
                 SELECT categories.category_id, categories.category_label
@@ -594,7 +609,7 @@ class EnrichmentRepository:
     ) -> None:
         with (
             database_write_lock(self.database_path),
-            duckdb.connect(str(self.database_path)) as connection,
+            open_database(self.database_path) as connection,
         ):
             connection.execute("BEGIN TRANSACTION")
             try:
@@ -620,7 +635,7 @@ class EnrichmentRepository:
     def clear_trusted_transaction_category_override(self, raw_transaction_id: UUID) -> None:
         with (
             database_write_lock(self.database_path),
-            duckdb.connect(str(self.database_path)) as connection,
+            open_database(self.database_path) as connection,
         ):
             connection.execute("BEGIN TRANSACTION")
             try:
@@ -641,7 +656,7 @@ class EnrichmentRepository:
     def find_transaction_category_override(
         self, raw_transaction_id: UUID
     ) -> Category | None:
-        with duckdb.connect(str(self.database_path), read_only=True) as connection:
+        with open_database(self.database_path) as connection:
             row = connection.execute(
                 """
                 SELECT categories.category_id, categories.category_label
@@ -684,7 +699,7 @@ class EnrichmentRepository:
 
     def list_trusted_transactions(self) -> list[TrustedTransaction]:
         try:
-            with duckdb.connect(str(self.database_path), read_only=True) as connection:
+            with open_database(self.database_path) as connection:
                 rows = connection.execute(
                     """
                     SELECT raw_transaction_id, account_identity, transaction_date,
@@ -722,7 +737,7 @@ class EnrichmentRepository:
 
     def workspace_context(self) -> dict[str, object]:
         try:
-            with duckdb.connect(str(self.database_path), read_only=True) as connection:
+            with open_database(self.database_path) as connection:
                 has_transaction_ids = connection.execute(
                     """
                     SELECT count(*) > 0
@@ -785,7 +800,7 @@ class EnrichmentRepository:
     ) -> None:
         with (
             database_write_lock(self.database_path),
-            duckdb.connect(str(self.database_path)) as connection,
+            open_database(self.database_path) as connection,
         ):
             connection.execute("BEGIN TRANSACTION")
             try:
@@ -803,13 +818,18 @@ class EnrichmentRepository:
                     for raw_transaction_id, match in matches.items()
                 ]
                 if rows:
-                    connection.executemany(
-                        """
-                        INSERT INTO transaction_merchant_annotations (
-                            raw_transaction_id, merchant_id, resolution_status,
-                            confidence, method, evidence_json, enrichment_version
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                        """,
+                    insert_rows(
+                        connection,
+                        "transaction_merchant_annotations",
+                        (
+                            "raw_transaction_id",
+                            "merchant_id",
+                            "resolution_status",
+                            "confidence",
+                            "method",
+                            "evidence_json",
+                            "enrichment_version",
+                        ),
                         rows,
                     )
                 connection.execute("COMMIT")
@@ -836,16 +856,19 @@ class EnrichmentRepository:
             return
         with (
             database_write_lock(self.database_path),
-            duckdb.connect(str(self.database_path)) as connection,
+            open_database(self.database_path) as connection,
         ):
             connection.execute("BEGIN TRANSACTION")
             try:
-                connection.executemany(
-                    """
-                    INSERT INTO merchant_currency_observations (merchant_id, currency)
-                    VALUES (?, ?) ON CONFLICT DO NOTHING
-                    """,
+                insert_rows(
+                    connection,
+                    "merchant_currency_observations",
+                    (
+                        "merchant_id",
+                        "currency",
+                    ),
                     rows,
+                    "ON CONFLICT DO NOTHING",
                 )
                 connection.execute("COMMIT")
             except BaseException:
@@ -857,7 +880,7 @@ class EnrichmentRepository:
     ) -> None:
         with (
             database_write_lock(self.database_path),
-            duckdb.connect(str(self.database_path)) as connection,
+            open_database(self.database_path) as connection,
         ):
             connection.execute("BEGIN TRANSACTION")
             try:
@@ -885,6 +908,7 @@ class EnrichmentRepository:
                             candidate.expected_next_end,
                             candidate.confidence,
                             json.dumps(candidate.evidence, sort_keys=True),
+                            "candidate",
                             "v1",
                         ]
                     )
@@ -901,26 +925,40 @@ class EnrichmentRepository:
                     [generation_id, len(candidate_rows), len(member_rows)],
                 )
                 if candidate_rows:
-                    connection.executemany(
-                        """
-                        INSERT INTO recurring_candidates (
-                            recurring_candidate_id, generation_id, candidate_key,
-                            account_identity, merchant_id, normalized_descriptor,
-                            currency, direction, cadence, first_transaction_date,
-                            last_transaction_date, amount_min_minor, amount_max_minor,
-                            expected_next_start, expected_next_end, confidence,
-                            evidence_json, status, enrichment_version
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'candidate', ?)
-                        """,
+                    insert_rows(
+                        connection,
+                        "recurring_candidates",
+                        (
+                            "recurring_candidate_id",
+                            "generation_id",
+                            "candidate_key",
+                            "account_identity",
+                            "merchant_id",
+                            "normalized_descriptor",
+                            "currency",
+                            "direction",
+                            "cadence",
+                            "first_transaction_date",
+                            "last_transaction_date",
+                            "amount_min_minor",
+                            "amount_max_minor",
+                            "expected_next_start",
+                            "expected_next_end",
+                            "confidence",
+                            "evidence_json",
+                            "status",
+                            "enrichment_version",
+                        ),
                         candidate_rows,
                     )
                 if member_rows:
-                    connection.executemany(
-                        """
-                        INSERT INTO recurring_candidate_members (
-                            recurring_candidate_id, raw_transaction_id
-                        ) VALUES (?, ?)
-                        """,
+                    insert_rows(
+                        connection,
+                        "recurring_candidate_members",
+                        (
+                            "recurring_candidate_id",
+                            "raw_transaction_id",
+                        ),
                         member_rows,
                     )
                 stored_counts = connection.execute(
@@ -955,7 +993,7 @@ class EnrichmentRepository:
     ) -> None:
         with (
             database_write_lock(self.database_path),
-            duckdb.connect(str(self.database_path)) as connection,
+            open_database(self.database_path) as connection,
         ):
             connection.execute("BEGIN TRANSACTION")
             try:
@@ -971,13 +1009,17 @@ class EnrichmentRepository:
                     for candidate in candidates
                 ]
                 if rows:
-                    connection.executemany(
-                        """
-                        INSERT INTO duplicate_review_candidates (
-                            duplicate_candidate_id, first_raw_transaction_id,
-                            second_raw_transaction_id, confidence, evidence_json, enrichment_version
-                        ) VALUES (?, ?, ?, ?, ?, ?)
-                        """,
+                    insert_rows(
+                        connection,
+                        "duplicate_review_candidates",
+                        (
+                            "duplicate_candidate_id",
+                            "first_raw_transaction_id",
+                            "second_raw_transaction_id",
+                            "confidence",
+                            "evidence_json",
+                            "enrichment_version",
+                        ),
                         rows,
                     )
                 connection.execute("COMMIT")
@@ -990,7 +1032,7 @@ class EnrichmentRepository:
     ) -> None:
         with (
             database_write_lock(self.database_path),
-            duckdb.connect(str(self.database_path)) as connection,
+            open_database(self.database_path) as connection,
         ):
             connection.execute("BEGIN TRANSACTION")
             try:
@@ -1006,13 +1048,16 @@ class EnrichmentRepository:
                     for candidate in candidates
                 ]
                 if rows:
-                    connection.executemany(
-                        """
-                        INSERT INTO unusual_spend_candidates (
-                            unusual_candidate_id, raw_transaction_id, confidence,
-                            evidence_json, enrichment_version
-                        ) VALUES (?, ?, ?, ?, ?)
-                        """,
+                    insert_rows(
+                        connection,
+                        "unusual_spend_candidates",
+                        (
+                            "unusual_candidate_id",
+                            "raw_transaction_id",
+                            "confidence",
+                            "evidence_json",
+                            "enrichment_version",
+                        ),
                         rows,
                     )
                 connection.execute("COMMIT")
@@ -1025,7 +1070,7 @@ class EnrichmentRepository:
     ) -> RefreshResult:
         from spend_memory.enrichment.service import RefreshResult
 
-        with duckdb.connect(str(self.database_path), read_only=True) as connection:
+        with open_database(self.database_path) as connection:
             recurring_count, duplicate_count, unusual_count = connection.execute(
                 """
                 SELECT
@@ -1053,7 +1098,7 @@ class EnrichmentRepository:
 
     def list_merchant_evidence(self) -> list[MerchantEvidence]:
         try:
-            with duckdb.connect(str(self.database_path)) as connection:
+            with open_database(self.database_path) as connection:
                 rows = connection.execute(
                     """
                     SELECT transactions.raw_transaction_id, annotations.merchant_id AS merchant_id,
@@ -1086,7 +1131,7 @@ class EnrichmentRepository:
 
     def list_recurring_evidence(self) -> list[RecurringEvidence]:
         try:
-            with duckdb.connect(str(self.database_path)) as connection:
+            with open_database(self.database_path) as connection:
                 candidates = connection.execute(
                     """
                     SELECT candidates.recurring_candidate_id,
@@ -1111,29 +1156,29 @@ class EnrichmentRepository:
                     ORDER BY candidates.first_transaction_date, candidates.recurring_candidate_id
                     """
                 ).fetchall()
-                memberships = {
-                    candidate_id: tuple(row[0] for row in connection.execute(
-                        """
-                        SELECT members.raw_transaction_id
-                        FROM recurring_candidate_members AS members
-                        JOIN analytics.mart_transactions AS transactions
-                            USING (raw_transaction_id)
-                        LEFT JOIN transaction_insight_states AS insight
-                            USING (raw_transaction_id)
-                        WHERE members.recurring_candidate_id = ?
-                            AND coalesce(insight.state, 'included') = 'included'
-                        ORDER BY transactions.transaction_date, members.raw_transaction_id
-                        """,
-                        [candidate_id],
-                    ).fetchall())
-                    for candidate_id, *_ in candidates
+                memberships: dict[UUID, list[UUID]] = {
+                    candidate_id: [] for candidate_id, *_ in candidates
                 }
+                for candidate_id, raw_transaction_id in connection.execute(
+                    """
+                    SELECT members.recurring_candidate_id, members.raw_transaction_id
+                    FROM recurring_candidate_members AS members
+                    JOIN analytics.mart_transactions AS transactions
+                        USING (raw_transaction_id)
+                    LEFT JOIN transaction_insight_states AS insight
+                        USING (raw_transaction_id)
+                    WHERE coalesce(insight.state, 'included') = 'included'
+                    ORDER BY transactions.transaction_date, members.raw_transaction_id
+                    """
+                ).fetchall():
+                    if candidate_id in memberships:
+                        memberships[candidate_id].append(raw_transaction_id)
         except duckdb.CatalogException as error:
             raise RuntimeError("trusted_mart_unavailable") from error
         return [
             RecurringEvidence(
                 candidate_id, label, cadence, status, confidence, json.loads(evidence),
-                memberships[candidate_id], expected_next_start, expected_next_end,
+                tuple(memberships[candidate_id]), expected_next_start, expected_next_end,
                 currency, amount_min_minor, amount_max_minor,
                 len(memberships[candidate_id]),
             )
@@ -1146,7 +1191,7 @@ class EnrichmentRepository:
 
     def list_review_evidence(self) -> list[ReviewEvidence]:
         try:
-            with duckdb.connect(str(self.database_path)) as connection:
+            with open_database(self.database_path) as connection:
                 duplicates = connection.execute(
                     """
                     SELECT candidates.duplicate_candidate_id, candidates.confidence,
@@ -1207,7 +1252,7 @@ class EnrichmentRepository:
         self, start: date, end: date, account: str, currency: str
     ) -> list[PeriodRow]:
         try:
-            with duckdb.connect(str(self.database_path), read_only=True) as connection:
+            with open_database(self.database_path) as connection:
                 rows = connection.execute(
                     """
                     SELECT transactions.raw_transaction_id, transactions.account_identity,
@@ -1259,7 +1304,7 @@ class EnrichmentRepository:
     def _write(self, query: str, parameters: list[object]) -> None:
         with (
             database_write_lock(self.database_path),
-            duckdb.connect(str(self.database_path)) as connection,
+            open_database(self.database_path) as connection,
         ):
             connection.execute("BEGIN TRANSACTION")
             try:

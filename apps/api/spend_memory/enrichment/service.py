@@ -30,10 +30,7 @@ class EnrichmentService:
     def refresh(self) -> RefreshResult:
         transactions = self.repository.list_trusted_transactions()
         self.repository.apply_counterparty_aliases(transactions)
-        matches = {
-            transaction.raw_transaction_id: self.merchant_resolver.resolve(transaction)
-            for transaction in transactions
-        }
+        matches = self.merchant_resolver.resolve_all(transactions)
         self.repository.replace_merchant_annotations(matches)
         self.repository.record_confirmed_currencies(transactions, matches)
         self.repository.replace_recurring_candidates(
