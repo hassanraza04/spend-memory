@@ -7,8 +7,10 @@ from fastapi.testclient import TestClient
 from spend_memory.api.dependencies import (
     LocalDataService,
     LocalSettings,
+    get_ingestion_service,
     get_local_data_service,
 )
+from spend_memory.storage.database import workspace_job
 from spend_memory.storage.repository import database_write_lock
 
 
@@ -71,20 +73,84 @@ def test_demo_reset_creates_marked_synthetic_records(tmp_path: Path) -> None:
     } >= {"2026-01-01", "2026-04-30"}
 
 
-def test_workspace_is_not_a_demo_once_it_holds_a_real_statement(tmp_path: Path) -> None:
+_REAL_STATEMENT = (
+    b"transaction_id,posted_date,account_id,currency,amount_minor,description,transaction_type\n"
+    b"SYN-00001,2026-01-05,DAILY-001,AED,-4250,CORNER CAFE,debit\n"
+)
+_REAL_FILES = {"file": ("real.csv", _REAL_STATEMENT, "text/csv")}
+
+
+def test_demo_workspace_refuses_a_real_statement_until_it_is_cleared(tmp_path: Path) -> None:
     client = TestClient(create_app(tmp_path / "spend-memory.duckdb", tmp_path / "data"))
     assert client.post("/api/v1/demo/reset").status_code == 200
-    statement = (
-        "transaction_id,posted_date,account_id,currency,amount_minor,description,"
-        "transaction_type\nSYN-00001,2026-01-05,DAILY-001,AED,-4250,CORNER CAFE,debit\n"
-    )
 
-    imported = client.post(
-        "/api/v1/imports", files={"file": ("real.csv", statement, "text/csv")}
-    )
+    refused = client.post("/api/v1/imports", files=_REAL_FILES)
+    total = client.get("/api/v1/transactions").json()["total"]
+    cleared = client.delete("/api/v1/demo")
+    imported = client.post("/api/v1/imports", files=_REAL_FILES)
 
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "demo_workspace"
+    assert total == 41
+    assert cleared.status_code == 200
     assert imported.status_code == 201
     assert client.get("/api/v1/workspace-context").json()["isDemo"] is False
+
+
+def test_clearing_the_demo_never_removes_a_real_statement(tmp_path: Path) -> None:
+    client = TestClient(create_app(tmp_path / "spend-memory.duckdb", tmp_path / "data"))
+    document_id = client.post("/api/v1/imports", files=_REAL_FILES).json()["document_id"]
+
+    cleared = client.delete("/api/v1/demo")
+
+    assert cleared.status_code == 409
+    assert cleared.json()["error"]["code"] == "non_demo_imports_present"
+    assert client.get(f"/api/v1/imports/{document_id}").status_code == 200
+
+
+def test_clearing_an_empty_workspace_succeeds(tmp_path: Path) -> None:
+    client = TestClient(create_app(tmp_path / "spend-memory.duckdb", tmp_path / "data"))
+
+    assert client.delete("/api/v1/demo").status_code == 200
+
+
+def test_an_import_queued_ahead_of_a_demo_clear_survives(tmp_path: Path) -> None:
+    settings = LocalSettings(tmp_path / "spend-memory.duckdb", tmp_path / "data", tmp_path)
+    import_holds_the_job = Event()
+    release_import = Event()
+    clear_finished = Event()
+    outcome: list[str] = []
+
+    def import_statement() -> None:
+        with workspace_job(settings.database_path):
+            import_holds_the_job.set()
+            release_import.wait(10)
+            get_ingestion_service(settings).import_document(
+                document=_REAL_STATEMENT, filename="real.csv", declared_mime_type="text/csv"
+            )
+
+    def clear_demo() -> None:
+        try:
+            LocalDataService(settings).clear_demo()
+        except ValueError as error:
+            outcome.append(str(error))
+        clear_finished.set()
+
+    importer = Thread(target=import_statement)
+    importer.start()
+    assert import_holds_the_job.wait(5)
+    clearer = Thread(target=clear_demo)
+    clearer.start()
+    try:
+        assert not clear_finished.wait(0.2)
+    finally:
+        release_import.set()
+        importer.join()
+        clearer.join()
+
+    assert outcome == ["non_demo_imports_present"]
+    with duckdb.connect(str(settings.database_path), read_only=True) as connection:
+        assert connection.execute("SELECT count(*) FROM source_documents").fetchone() == (1,)
 
 
 def test_demo_reset_builds_meaningful_enrichment_evidence(tmp_path: Path) -> None:

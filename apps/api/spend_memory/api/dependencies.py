@@ -42,14 +42,24 @@ class LocalDataService:
         with workspace_job(self.settings.database_path):
             self._reset_demo()
 
+    def clear_demo(self) -> None:
+        """Empty the workspace, unless it holds a statement the user imported."""
+        with workspace_job(self.settings.database_path):
+            self._reject_real_imports()
+            self.delete()
+
+    def _reject_real_imports(self) -> None:
+        if not self.settings.database_path.exists():
+            return
+        with open_database(self.settings.database_path) as connection:
+            non_demo_import = connection.execute(
+                "SELECT 1 FROM source_documents WHERE coalesce(is_demo, false) = false LIMIT 1",
+            ).fetchone()
+        if non_demo_import is not None:
+            raise ValueError("non_demo_imports_present")
+
     def _reset_demo(self) -> None:
-        if self.settings.database_path.exists():
-            with open_database(self.settings.database_path) as connection:
-                non_demo_import = connection.execute(
-                    "SELECT 1 FROM source_documents WHERE coalesce(is_demo, false) = false LIMIT 1",
-                ).fetchone()
-            if non_demo_import is not None:
-                raise ValueError("non_demo_imports_present")
+        self._reject_real_imports()
         self.delete()
         try:
             service = get_ingestion_service(self.settings)
