@@ -127,13 +127,36 @@ def test_a_summary_below_the_table_is_held(has_balance: bool) -> None:
 
 
 def test_rows_under_a_date_printed_once_a_day_are_trusted() -> None:
-    rows = (ROWS[0], ("", "BOOKS", "5.00", ""), *ROWS[1:])
+    extra = [("BOOKS", "5.00"), ("FUEL", "6.00")]
+    undated = [("", name, amount, "") for name, amount in extra]
+    rows = (ROWS[0], undated[0], ROWS[1], undated[1], *ROWS[2:])
 
     assert _read(_pdf(*ABOVE, NAMES, *rows)) == [
         SURE[0],
         ("BOOKS", "2026-01-13", "-500", False),
-        *SURE[1:],
+        SURE[1],
+        ("FUEL", "2026-01-14", "-600", False),
+        *SURE[2:],
     ]
+
+
+@pytest.mark.parametrize("prints_dates_once", [False, True])
+def test_a_summary_line_above_a_dated_row_is_held(prints_dates_once: bool) -> None:
+    undated = (("", "BOOKS", "-5.00"),) if prints_dates_once else ()
+    document = _pdf(
+        "Statement 01/01/2026 to 31/01/2026 AED",
+        ("Date", "Description", "Amount"),
+        ("13/01/2026", "SHOP", "-45.00"),
+        *undated,
+        ("14/01/2026", "LULU", "-25.00"),
+        *undated,
+        ("15/01/2026", "RENT", "-35.00"),
+        ("", "Cash limit", "9,000.00"),
+        ("16/01/2026", "Payment due", "150.00"),
+    )
+    held = {row[0]: row[3] for row in _read(document)}
+    assert held["Cash limit"]
+    assert not held["SHOP"] and not held["RENT"] and not held.get("BOOKS")
 
 
 YEARLESS = tuple((row[0][:5], *row[1:]) for row in ROWS)
@@ -607,3 +630,31 @@ def test_a_local_amount_that_may_be_the_billed_one_is_held() -> None:
 def test_other_names_for_the_billed_amount(names: str) -> None:
     text = f"Date,Description,{names}\n13/01/2026,AMZN,-100.00,-367.30"
     assert _csv(text, "AED") == [("-36730", "AED", False)]
+
+
+def test_an_account_follows_its_balance_whatever_the_payments_are_called() -> None:
+    document = _pdf(
+        "Current Account",
+        PERIOD,
+        ("Date", "Description", "Amount", "Balance"),
+        ("13/01/2026", "AUTOPAY DEWA", "-50.00", "950.00"),
+        ("14/01/2026", "SARA", "300.00", "1,250.00"),
+        ("15/01/2026", "ALI", "100.00", "1,350.00"),
+        ("16/01/2026", "CAFE", "-10.00", "1,340.00"),
+    )
+    assert [(row[2], row[3]) for row in _read(document)] == [
+        ("-5000", False), ("30000", False), ("10000", False), ("-1000", False),
+    ]  # fmt: skip
+
+
+def test_a_minus_on_every_credit_only_repeats_the_mark() -> None:
+    read = _csv(
+        "Date,Description,Amount,Type\n"
+        "13/01/2026,SHOP,50.00,Debit\n"
+        "14/01/2026,PAYMENT RECEIVED,-500.00,Credit\n"
+        "15/01/2026,LULU,9.00,Debit\n",
+        "AED",
+    )
+    assert [(amount, held) for amount, _, held in read] == [
+        ("-5000", False), ("50000", False), ("-900", False),
+    ]  # fmt: skip

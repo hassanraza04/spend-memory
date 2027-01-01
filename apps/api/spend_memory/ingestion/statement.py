@@ -77,6 +77,12 @@ _ADVERT = re.compile(
 _CARD_PAYMENT = re.compile(
     r"payment.{0,20}(?:received|thank)|thank you|\bauto ?pay|\brefund|\breversal|\bcashback", re.IGNORECASE
 )
+# Wording that only a card prints on a payment that it receives.
+_CARD_THANKS = re.compile(r"payment.{0,20}(?:received|thank)|thank you", re.IGNORECASE)
+# Lines that sum up a statement, often printed near its rows.
+_SUMMARY = re.compile(
+    r"\blimit\b|\bdue\b|\bminimum\b|\bavailable\b|\boutstanding\b", re.IGNORECASE
+)
 _MONEY_IN = re.compile(
     r"\bsalary|\bdeposit|\brefund|\breversal|\bcredit|\breceived|\binward|\bprofit\b|\binterest paid",
     re.IGNORECASE,
@@ -167,6 +173,13 @@ def build_transactions(
         for above, below in pairwise(rows)
         if above.date
     )
+    # One undated row may be a summary. Undated rows on several days are the bank's habit.
+    carried = [
+        row for row in rows if row.date_is_carried and not _SUMMARY.search(row.description)
+    ]
+    prints_dates_once = not prints_every_date and (
+        len({row.date for row in carried}) > 1 or any(row.has_value_date for row in carried)
+    )
     read_dates = sorted(found for text in date_texts if (found := dates.read(text)))
     usual = read_dates[len(read_dates) // 2] if read_dates else None
     newest_likely = datetime.now(tz=UTC).date() + timedelta(days=31)
@@ -196,7 +209,9 @@ def build_transactions(
         if posted is None or minor is None:
             unreadable += 1
         confidence = row.confidence
-        is_doubtful = row.is_doubtful or row.date_is_carried and prints_every_date
+        is_doubtful = row.is_doubtful or row.date_is_carried and (
+            not prints_dates_once or _SUMMARY.search(row.description) is not None
+        )
         if (
             index in guessed
             or index in corrected
@@ -476,8 +491,13 @@ class _MoneyReader:
         """Rows whose printed sign goes against the debit or credit that they are named.
 
         A minus on every debit only repeats what the column says. A minus on some of
-        them is money coming back. A credit has no such habit.
+        them is money coming back. A credit has no such habit, except where every
+        credit is marked as one and has a minus that the debits do not have.
         """
+        has_plain_debits = any(
+            kind < 0 and amount and amount.value and amount.sign >= 0
+            for kind, amount in zip(kinds, self._amounts, strict=True)
+        )
         reversed_rows: set[int] = set()
         for direction, column in ((-1, self._debits), (1, self._credits)):
             amounts = {
@@ -495,6 +515,18 @@ class _MoneyReader:
                 if amount.sign < 0 and not re.search(r"D", text, re.IGNORECASE)
             }
             plain = set(amounts) - minus
+            # One returned cheque looks the same, so a lone credit needs its wording.
+            is_notation = len(minus) > 1 or any(
+                _CARD_THANKS.search(self._rows[index].description) for index in minus
+            )
+            if (
+                direction > 0
+                and is_notation
+                and not plain
+                and has_plain_debits
+                and all(kinds[index] for index in minus)
+            ):
+                continue
             if direction > 0 or plain and len(minus) <= len(plain):
                 reversed_rows |= minus
             elif plain:
@@ -585,7 +617,7 @@ class _MoneyReader:
                 return 1, False
             is_inverted, is_doubtful = self._convention(rows, signs, is_card)
             pays_card = any(
-                signs[index] < 0 and _CARD_PAYMENT.search(self._rows[index].description)
+                signs[index] < 0 and _CARD_THANKS.search(self._rows[index].description)
                 for index in rows
             )
             if is_card or pays_card:
