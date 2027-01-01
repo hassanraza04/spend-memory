@@ -277,6 +277,8 @@ _MONTH_YEAR = re.compile(rf"(?<!\d )(?<!\d)\b{_MONTH}[ ,\-]+(?P<year>20\d{{2}})\
 # "From June 2027 your statement will be paperless" does not date the statement.
 _FROM_DATE = re.compile(rf"\bfrom\W+(?:\d|{_MONTH}\b)", re.IGNORECASE)
 _SAME_STATEMENT = timedelta(days=60)
+# What follows the first date of a period whose last date is illegible.
+_OPEN_PERIOD = re.compile(r"\A\W*(?:to|until|till|through|[-–—])\W.*\d", re.IGNORECASE)
 
 
 def _month_ends(line: str) -> list[date]:
@@ -316,6 +318,7 @@ class DateReader:
             return max(in_rows), False
         periods: list[date] = []
         others: list[date] = []
+        is_end_missing = False
         above = ""
         for line in context.splitlines():
             found = [
@@ -334,6 +337,8 @@ class DateReader:
             above = line
             if not found:
                 continue
+            if len(found) == 1 and _OPEN_PERIOD.search(_DATES_IN_TEXT.split(line)[-1]):
+                is_end_missing = True
             if len(found) == 1 and _FROM_DATE.search(line):
                 names_statement = False
             if (is_range or names_statement) and not _OTHER_DATE.search(line):
@@ -341,7 +346,7 @@ class DateReader:
             else:
                 others.extend(found)
         if periods:
-            return max(periods), max(periods) - min(periods) > _SAME_STATEMENT
+            return max(periods), is_end_missing or max(periods) - min(periods) > _SAME_STATEMENT
         return max(others, default=None), True
 
     def is_doubtful(self, text: str) -> bool:
@@ -402,12 +407,30 @@ def out_of_order(days: Sequence[date | None]) -> set[int]:
     """Rows whose date breaks a run that is otherwise in order, oldest or newest first.
 
     Where leaving out either of two rows would restore the order, both are returned.
+    Deposits listed before withdrawals start the order again, which is no break.
     """
     known = [(index, day.toordinal()) for index, day in enumerate(days) if day]
     found = min(
-        (_breaks([(index, way * day) for index, day in known]) for way in (1, -1)), key=len
+        (
+            set() if _starts_again(ordered) else _breaks(ordered)
+            for way in (1, -1)
+            for ordered in [[(index, way * day) for index, day in known]]
+        ),
+        key=len,
     )
     return found if len(found) * 5 <= len(known) else set()
+
+
+def _starts_again(days: Sequence[tuple[int, int]]) -> bool:
+    """Whether these are two ordered lists. One misread date overlaps only one neighbour."""
+    drops = [place for place in range(1, len(days)) if days[place][1] < days[place - 1][1]]
+    if len(drops) != 1:
+        return False
+    first, second = days[: drops[0]], days[drops[0] :]
+    return (
+        sum(day > second[0][1] for _, day in first) > 1
+        and sum(day < first[-1][1] for _, day in second) > 1
+    )
 
 
 def _breaks(days: Sequence[tuple[int, int]]) -> set[int]:
