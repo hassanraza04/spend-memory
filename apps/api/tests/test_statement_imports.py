@@ -9,7 +9,8 @@ from spend_memory.api.dependencies import LocalSettings, get_ingestion_service
 from spend_memory.ingestion.service import IngestionService
 from spend_memory.storage.repository import ImportRepositoryError
 
-from evaluations.statement_layouts import DEVELOPMENT_LAYOUTS, draw_statement, scan
+from apps.api.tests.test_analytics_models import _dbt_build
+from evaluations.statement_layouts import DEVELOPMENT_LAYOUTS, draw_statement, ledger, scan
 
 CSV = b"Date,Description,Amount\n2026-01-05,COFFEE,-4.50\n2026-01-06,PAY,10.00\n"
 
@@ -73,3 +74,29 @@ def test_records_the_reason_a_file_was_refused(service: IngestionService) -> Non
     assert _query(service, "SELECT parser_id, error_type FROM import_errors") == [
         ("bank-csv", "no_transaction_table")
     ]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["debit credit balance", "decimal comma, newest first", "value date with dr cr balance"],
+)
+def test_an_imported_statement_reaches_the_trusted_transactions(
+    service: IngestionService, name: str
+) -> None:
+    layout = next(layout for layout in DEVELOPMENT_LAYOUTS if layout.name == name)
+
+    service.import_document(
+        document=draw_statement(layout),
+        filename="statement.pdf",
+        declared_mime_type="application/pdf",
+    )
+    _dbt_build(service.repository.database_path)
+
+    trusted = _query(
+        service,
+        """
+        SELECT transaction_date, CASE direction WHEN 'debit' THEN -amount_minor ELSE amount_minor END
+        FROM analytics.mart_transactions
+        """,
+    )
+    assert sorted(trusted) == sorted((entry.posted, entry.minor) for entry in ledger(layout))

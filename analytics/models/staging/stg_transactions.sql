@@ -5,6 +5,7 @@ with parsed as (
 ), evaluated as (
   select *,
     coalesce(
+      try_strptime(normalized_date_text, '%Y-%m-%d'),
       try_strptime(date_text, '%Y-%m-%d'),
       try_strptime(date_text, '%d-%b-%Y'),
       try_strptime(date_text, '%d/%m/%Y'),

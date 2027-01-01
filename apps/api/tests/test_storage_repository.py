@@ -404,6 +404,7 @@ def test_initial_migration_is_transactional_and_idempotent(tmp_path: Path) -> No
         ("0007_demo_imports",),
         ("0008_transaction_insight_states",),
         ("0009_transaction_reviews",),
+        ("0010_normalized_dates",),
     ]
     assert {
         "source_documents",
