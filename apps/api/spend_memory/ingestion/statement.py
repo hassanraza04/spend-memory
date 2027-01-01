@@ -12,6 +12,7 @@ from spend_memory.ingestion.registry import ParserErrorCode, StatementParserErro
 from spend_memory.ingestion.values import (
     Amount,
     DateReader,
+    clean_scanned_date,
     currency_decimals,
     currency_from_token,
     find_currency,
@@ -115,13 +116,23 @@ def build_transactions(
     if None in row_currencies:
         raise StatementParserError(ParserErrorCode.CURRENCY_NOT_FOUND)
 
+    date_texts = [clean_scanned_date(row.date) if scanned else row.date for row in rows]
     dates = DateReader(
-        (row.date for row in rows), context=context, currency=statement_currency
+        date_texts, context=context, currency=statement_currency
     )
     if dates.missing_year:
         raise StatementParserError(ParserErrorCode.YEAR_NOT_FOUND)
-    reader = _MoneyReader(rows, row_currencies, scanned)
-    signed, guessed = reader.signed_amounts(is_card=_CARD.search(context) is not None)
+    reader = _MoneyReader(rows, [currency_decimals(code) for code in row_currencies], scanned)
+    is_card = _CARD.search(context) is not None
+    signed, guessed = reader.signed_amounts(is_card=is_card)
+    corrected = reader.correct_misread_amounts() if scanned else {}
+    for index, change in corrected.items():
+        known = signed[index]
+        if known:
+            signed[index] = abs(change) if known > 0 else -abs(change)
+        else:
+            # A card's balance is money owed, so it moves the other way.
+            signed[index] = -change if is_card else change
     account = find_account(context)
 
     transactions: list[ParsedRawTransaction] = []
@@ -130,7 +141,7 @@ def build_transactions(
         if is_balance_label(row.description) or _is_balance_only(rows, index, scanned):
             continue
         row_currency = row_currencies[index]
-        posted = dates.read(row.date)
+        posted = dates.read(date_texts[index])
         value = signed[index]
         minor = None if value is None else minor_units(value, row_currency)
         if minor == 0:
@@ -140,8 +151,9 @@ def build_transactions(
         confidence = row.confidence
         if (
             index in guessed
+            or index in corrected
             or dates.assumed_order
-            or (scanned and reader.contradicts_balance(index))
+            or reader.contradicts_balance(index, signed[index], is_card=is_card)
         ):
             confidence = min(confidence, _ASSUMED_CONFIDENCE)
         transactions.append(
@@ -168,21 +180,36 @@ def build_transactions(
     return transactions
 
 
-def balance_agreement(rows: Sequence[TableRow], *, scanned: bool = False) -> tuple[int, int]:
+def balance_agreement(
+    rows: Sequence[TableRow], *, scanned: bool = False, decimals: int = 2
+) -> tuple[int, int]:
     """Count rows whose debit, credit or amount explains the change in balance."""
-    reader = _MoneyReader(rows, ["USD"] * len(rows), scanned)
+    reader = _MoneyReader(rows, [decimals] * len(rows), scanned)
     return reader.agreement()
 
 
 class _MoneyReader:
     def __init__(
-        self, rows: Sequence[TableRow], currencies: Sequence[str | None], scanned: bool
+        self, rows: Sequence[TableRow], decimals: Sequence[int], scanned: bool
     ) -> None:
         self._rows = rows
 
+        def has_cents(text: str, index: int) -> bool:
+            pattern = rf"[.,]\s?\d{{{decimals[index]}}}(?!\d)"
+            return not decimals[index] or re.search(pattern, text) is not None
+
+        printed = [
+            has_cents(row.debit_or_credit(), index)
+            for index, row in enumerate(rows)
+            if row.debit_or_credit()
+        ]
+        # Where amounts show cents, OCR lost the point in any that seem to have none.
+        needs_cents = scanned and sum(printed) * 2 > len(printed)
+
         def read(text: str, index: int) -> Amount | None:
-            decimals = currency_decimals(currencies[index])
-            return parse_amount(text, decimals=decimals, scanned=scanned)
+            if needs_cents and not has_cents(text, index):
+                return None
+            return parse_amount(text, decimals=decimals[index], scanned=scanned)
 
         self._debits = [read(row.debit, index) for index, row in enumerate(rows)]
         self._credits = [read(row.credit, index) for index, row in enumerate(rows)]
@@ -207,6 +234,8 @@ class _MoneyReader:
     def _balance_changes(self) -> list[Decimal | None]:
         """Read balance movements in whichever direction the statement is sorted."""
 
+        labels = [is_balance_label(row.description) for row in self._rows]
+
         def changes(step: int) -> list[Decimal | None]:
             result: list[Decimal | None] = []
             for index, balance in enumerate(self._balances):
@@ -223,11 +252,55 @@ class _MoneyReader:
                 for index, change in enumerate(candidate)
             )
 
-        return max((changes(-1), changes(1)), key=matches)
+        forward, backward = changes(-1), changes(1)
+        if matches(backward) <= matches(forward):
+            return forward
+        # Newest first, a printed opening or closing balance sits at the wrong end.
+        return [
+            None if label or any(labels[index + 1 : index + 2]) else change
+            for index, (change, label) in enumerate(zip(backward, labels, strict=True))
+        ]
 
-    def contradicts_balance(self, index: int) -> bool:
+    def correct_misread_amounts(self) -> dict[int, Decimal]:
+        """Take an amount from the balances when the printed one was misread.
+
+        The rows on both sides must match their own balances, which shows that the
+        two balances around this amount were read correctly. A readable amount is
+        only replaced when a single digit differs.
+        """
+        corrected = {}
+        agrees = [
+            change is not None and abs(change) == self._unsigned(index)
+            for index, change in enumerate(self._changes)
+        ]
+        for index, change in enumerate(self._changes):
+            if agrees[index] or not change or is_balance_label(self._rows[index].description):
+                continue
+            neighbours = [other for other in (index - 1, index + 1) if 0 <= other < len(agrees)]
+            if not all(
+                agrees[other] or is_balance_label(self._rows[other].description)
+                for other in neighbours
+            ) or not any(agrees[other] for other in neighbours):
+                continue
+            value = self._unsigned(index)
+            if value is not None:
+                read, expected = f"{value:.3f}", f"{abs(change):.3f}"
+                if len(read) != len(expected) or (
+                    sum(a != b for a, b in zip(read, expected, strict=True)) != 1
+                ):
+                    continue
+            elif not self._rows[index].debit_or_credit():
+                continue
+            corrected[index] = change
+        return corrected
+
+    def contradicts_balance(self, index: int, signed: Decimal | None, *, is_card: bool) -> bool:
         change = self._changes[index]
-        return change is not None and abs(change) != self._unsigned(index)
+        if change is None:
+            return False
+        if is_card or signed is None:  # Spending raises the balance owed on a card.
+            return abs(change) != self._unsigned(index)
+        return change != signed
 
     def agreement(self) -> tuple[int, int]:
         agreeing = checked = 0
@@ -253,15 +326,14 @@ class _MoneyReader:
             value = self._unsigned(index)
             amount = self._amounts[index]
             if value is None:
-                empty = all(
-                    item is None or not item.value
-                    for item in (self._debits[index], self._credits[index], amount)
+                cells = (
+                    (row.debit, self._debits[index]),
+                    (row.credit, self._credits[index]),
+                    (row.amount, amount),
                 )
-                printed_zero = empty and any(
-                    item is not None
-                    for item in (self._debits[index], self._credits[index], amount)
-                )
-                signed.append(Decimal(0) if printed_zero else None)
+                printed = [item for text, item in cells if re.search(r"\w", text)]
+                is_zero = bool(printed) and all(item and not item.value for item in printed)
+                signed.append(Decimal(0) if is_zero else None)
             elif amount is None or not amount.value:
                 # A minus sign inside a debit column repeats what the column says.
                 is_debit = self._debits[index] is not None and self._debits[index].value
