@@ -131,7 +131,7 @@ describe("FirstRun", () => {
     fireEvent.change(await screen.findByLabelText("Statement currency"), { target: { value: "GBP" } });
     fireEvent.click(screen.getByRole("button", { name: "Use this currency" }));
 
-    expect(await screen.findByText("Your record is ready to review.")).toBeTruthy();
+    expect(await screen.findByText(/entry read from/)).toBeTruthy();
     expect((fetchMock.mock.calls[1][1].body as FormData).get("currency")).toBe("GBP");
   });
 
@@ -175,7 +175,7 @@ describe("FirstRun", () => {
     fireEvent.change(screen.getByLabelText("Statement password"), { target: { value: "correct-secret" } });
     fireEvent.click(screen.getByRole("button", { name: "Unlock and import" }));
 
-    expect(await screen.findByText("Your record is ready to review.")).toBeTruthy();
+    expect(await screen.findByText(/entry read from/)).toBeTruthy();
     expect(screen.queryByLabelText("Statement password")).toBeNull();
     expect((fetchMock.mock.calls[1][1].body as FormData).get("password")).toBe("temporary-secret");
   });
@@ -196,7 +196,7 @@ describe("FirstRun", () => {
     expect(await screen.findByRole("button", { name: "Import a statement" })).toBeTruthy();
     expect(storage.get("spend-memory-demo-workspace")).toBeUndefined();
     expect(fetchMock).toHaveBeenLastCalledWith(
-      "/api/v1/local-data",
+      "/api/v1/demo",
       expect.objectContaining({ method: "DELETE" }),
     );
   });
@@ -254,5 +254,33 @@ describe("FirstRun", () => {
 
     expect(screen.getByRole("button", { name: "Clear demo data" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Import a statement" })).toBeNull();
+  });
+
+  it("keeps real statements when the demo marker is stale", async () => {
+    storage.set("spend-memory-demo-workspace", "true");
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { code: "non_demo_imports_present", message: "Real statements are present." } }), { status: 409 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const onReady = vi.fn();
+    render(<FirstRun onReady={onReady} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear demo data" }));
+
+    expect(await screen.findByText("This record holds your own statements, so nothing was deleted.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Import a statement" })).toBeTruthy();
+    expect(storage.has("spend-memory-demo-workspace")).toBe(false);
+    expect(onReady).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/v1/demo"]);
+  });
+
+  it("does not import the previous file after an unsupported one is chosen", async () => {
+    render(<FirstRun />);
+    const input = screen.getByLabelText("Choose a CSV or PDF");
+    fireEvent.change(input, { target: { files: [new File(["date,amount"], "statement.csv", { type: "text/csv" })] } });
+    await screen.findByRole("button", { name: "Import selected statement" });
+
+    fireEvent.change(input, { target: { files: [new File(["hello"], "notes.txt", { type: "text/plain" })] } });
+
+    expect(screen.getByText("Choose a CSV or PDF statement.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Import selected statement" })).toBeNull();
   });
 });

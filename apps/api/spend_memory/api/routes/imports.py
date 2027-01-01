@@ -15,7 +15,11 @@ from spend_memory.api.errors import ApiError
 from spend_memory.ingestion.service import IngestionService
 from spend_memory.local_refresh import LocalRefreshError, LocalWorkspaceRefresh
 from spend_memory.storage.database import workspace_job
-from spend_memory.storage.repository import ImportRepositoryError, ImportResult
+from spend_memory.storage.repository import (
+    ImportRepositoryError,
+    ImportResult,
+    holds_only_demo_data,
+)
 
 router = APIRouter()
 
@@ -69,6 +73,7 @@ _IMPORT_ERRORS = {
     "pdf_page_dimensions": (422, "This PDF has pages that are too large to read."),
     "pdf_preflight_timeout": (422, "This PDF took too long to open. Try importing fewer pages."),
     "time_limit": (422, "This file took too long to read. Try importing fewer pages."),
+    "demo_workspace": (409, "Clear the synthetic demo before importing your own statement."),
     "import_not_found": (404, "The import was not found."),
     "storage_failed": (409, "The stored document is not available."),
     "password_required": (422, "This PDF is password-protected. Enter its password to continue."),
@@ -121,17 +126,19 @@ def import_document(
     currency: Annotated[str | None, Form()] = None,
 ) -> ImportResponse:
     document = file.file.read()
-    return _import_and_refresh(
-        settings,
-        refresh,
-        lambda: service.import_document(
+
+    def run_import() -> ImportResult:
+        if holds_only_demo_data(settings.database_path):
+            raise ImportRepositoryError("demo_workspace")
+        return service.import_document(
             document=document,
             filename=file.filename or "",
             declared_mime_type=file.content_type or "",
             **({"password": password} if password else {}),
             **({"currency": currency} if currency else {}),
-        ),
-    )
+        )
+
+    return _import_and_refresh(settings, refresh, run_import)
 
 
 @router.get("/imports/{document_id}", response_model=ImportInspectionResponse)

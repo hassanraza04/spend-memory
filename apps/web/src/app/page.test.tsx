@@ -509,4 +509,32 @@ describe("home page", () => {
     expect(await screen.findByText(/could not be loaded, so your totals may be missing some/)).toBeTruthy();
   });
 
+  it("imports another statement from an existing record and refreshes it", async () => {
+    window.history.replaceState({}, "", "/?view=import");
+    let imported = false;
+    vi.stubGlobal("fetch", vi.fn((url: string | URL, init?: { method?: string }) => {
+      const path = String(url);
+      if (init?.method === "POST" && path.endsWith("/imports")) {
+        imported = true;
+        return Promise.resolve(new Response(JSON.stringify({ document_id: "document-2", run_id: "run-2", transaction_count: 2, was_already_imported: false }), { status: 201 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify(
+        path.includes("/workspace-context")
+          ? { firstTransactionDate: "2026-01-01", lastTransactionDate: imported ? "2026-03-09" : "2026-01-31", latestMonthStart: imported ? "2026-03-01" : "2026-01-01", latestMonthEnd: imported ? "2026-04-01" : "2026-02-01", accounts: [], isDemo: false }
+          : path.includes("/unverified-statements")
+            ? { has_imports: true, statements: imported ? [{ import_run_id: "run-2", document: "march.csv", transaction_count: 2, acceptable_count: 2, reasons: [] }] : [], reviewed: [] }
+            : path.includes("/lens") ? { lens: [], trend: [] } : { items: [], total: 1, limit: 50, offset: 0 },
+      ), { status: 200 }));
+    }));
+    render(<Page />);
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Import a statement" })).toHaveProperty("disabled", false));
+    fireEvent.change(screen.getByLabelText("Choose a CSV or PDF"), { target: { files: [new File(["date,amount"], "march.csv", { type: "text/csv" })] } });
+    fireEvent.click(await screen.findByRole("button", { name: "Import selected statement" }));
+
+    expect(await screen.findByRole("link", { name: "Needs review (2)" })).toBeTruthy();
+    expect(await screen.findByText(/2 entries read from march.csv. 2 need review/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("link", { name: "This month" }));
+    await waitFor(() => expect(window.location.search).toContain("this-month_after=2026-03-01"));
+  });
 });

@@ -37,6 +37,27 @@ def reset_demo(
     return LocalDataResponse(status="reset")
 
 
+@router.delete("/demo", response_model=LocalDataResponse)
+def clear_demo(
+    service: Annotated[LocalDataService, Depends(get_local_data_service)],
+) -> LocalDataResponse:
+    try:
+        service.clear_demo()
+    except ValueError as error:
+        if str(error) == "non_demo_imports_present":
+            raise ApiError(
+                "non_demo_imports_present",
+                "This workspace holds imported statements, so nothing was deleted.",
+                409,
+            ) from None
+        raise ApiError(
+            "unsafe_local_data_path",
+            "Local data could not be deleted safely.",
+            409,
+        ) from None
+    return LocalDataResponse(status="deleted")
+
+
 @router.delete("/local-data", response_model=LocalDataResponse)
 def delete_local_data(
     request: LocalDataConfirmation,

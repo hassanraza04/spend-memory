@@ -233,6 +233,7 @@ class WorkspaceContextResponse(BaseModel):
     latest_month_start: date | None = Field(alias="latestMonthStart")
     latest_month_end: date | None = Field(alias="latestMonthEnd")
     accounts: tuple[WorkspaceAccountResponse, ...]
+    is_demo: bool = Field(default=False, alias="isDemo")
 
 
 class SearchResponse(BaseModel):

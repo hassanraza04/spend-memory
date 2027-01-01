@@ -6,6 +6,7 @@ import { AppShell } from "../components/app-shell";
 import { CategoryEditor } from "../components/category-editor";
 import { CounterpartyEditor } from "../components/counterparty-editor";
 import { FirstRun } from "../components/first-run";
+import { ImportView } from "../components/import-view";
 import { MerchantView } from "../components/merchant-view";
 import { MonthOverview } from "../components/month-overview";
 import { ComparisonView } from "../components/comparison-view";
@@ -17,11 +18,11 @@ import { SelectionActionBar } from "../components/selection-action-bar";
 import { TransactionLedger } from "../components/transaction-ledger";
 import { VerificationNotice, VerificationView } from "../components/verification-view";
 import { ApiClient, ApiClientError, localErrorMessage, type Balances, type Category, type HeldRecord, type MonthlyInsights, type Page as ApiPage, type PeoplePlace, type PeriodExplanation, type RecurringCandidate, type ReviewCandidate, type Transaction, type WorkspaceContext, type WorkspaceLens } from "../lib/api";
+import { markDemoWorkspace } from "../lib/demo-workspace";
 import { mergeWorkspaceState, toWorkspaceHref, workspaceStateFrom, workspaceViewFrom, type WorkspaceState, type WorkspaceView } from "../lib/url-state";
 
 const api = new ApiClient();
 const noHeldRecord: HeldRecord = { hasImports: false, statements: [], reviewed: [] };
-const demoWorkspaceKey = "spend-memory-demo-workspace";
 
 function apiScope(state: WorkspaceState): Record<string, string | undefined> {
   return { after: state.after, before: state.before, account: state.account, currency: state.currency, direction: state.direction, amount_min_minor: state.amountMinMinor, amount_max_minor: state.amountMaxMinor, merchant: state.merchant, category: state.category, counterparty: state.counterparty, state: state.state, unresolved_group: state.unresolvedGroup, sort: state.sort, order: state.order, limit: state.limit, offset: state.offset, query: state.query };
@@ -280,17 +281,18 @@ export default function Page() {
     setContextRevision((value) => value + 1);
   }
 
+  function refreshAfterImport() {
+    setContextRevision((value) => value + 1);
+    setActivityRevision((value) => value + 1);
+  }
+
   async function correctMerchant(merchantId: string, descriptor: string) {
     await api.correctMerchant(merchantId, descriptor);
     setActivityRevision((value) => value + 1);
   }
 
   function leaveDemoWorkspace() {
-    try {
-      window.localStorage.removeItem(demoWorkspaceKey);
-    } catch {
-      // Local storage can be unavailable in private browsing.
-    }
+    markDemoWorkspace(false);
     activityLoad.current += 1;
     setContextReady(false);
     setHeld(noHeldRecord);
@@ -304,11 +306,12 @@ export default function Page() {
   const currentComparisonError = comparisonError?.key === currentComparisonKey ? comparisonError : undefined;
   const scope = scopeHeading(state);
   const heldCount = (held?.statements ?? []).reduce((total, statement) => total + statement.transaction_count, 0);
+  const verificationNotice = <VerificationNotice loadFailed={held === null} count={heldCount} href={toWorkspaceHref({}, "needs-review")} onOpen={() => navigateToView("needs-review")} />;
   const comparisonView = <ComparisonView accounts={workspaceContext?.accounts ?? []} account={state.account} currency={state.currency} after={state.after} scope={scope} hasWorkspace={hasWorkspace === true} hasPreviousPeriod={Object.keys(currentComparisonScope).length > 0 && !currentComparisonError?.missingPrevious} comparison={comparison?.key === currentComparisonKey ? comparison.value : undefined} loadError={currentComparisonError?.message} onScopeChange={changeScope} />;
   return (
     <AppShell heldCount={heldCount} onNavigate={navigateToView}>
-      {view === "data" && hasWorkspace !== false ? <DataView scope={apiScope(state)} onDeleted={leaveDemoWorkspace} /> : view === "compare" && hasWorkspace === false ? comparisonView : hasWorkspace === null ? <section className="record-view" aria-busy="true"><p className="eyebrow">Loading local record</p><h1>Opening your activity</h1></section> : !hasRecord ? <FirstRun ready onReady={refreshWorkspaceContext} /> : <>
-        {view === "needs-review" ? <VerificationView held={held} onReviewed={() => setActivityRevision((value) => value + 1)} /> : <VerificationNotice loadFailed={held === null} count={heldCount} href={toWorkspaceHref({}, "needs-review")} onOpen={() => navigateToView("needs-review")} />}
+      {view === "import" ? <>{hasRecord && verificationNotice}<ImportView onImported={refreshAfterImport} onCleared={leaveDemoWorkspace} /></> : view === "data" && hasWorkspace !== false ? <DataView scope={apiScope(state)} onDeleted={leaveDemoWorkspace} /> : view === "compare" && hasWorkspace === false ? comparisonView : hasWorkspace === null ? <section className="record-view" aria-busy="true"><p className="eyebrow">Loading local record</p><h1>Opening your activity</h1></section> : !hasRecord ? <FirstRun ready onReady={refreshWorkspaceContext} /> : <>
+        {view === "needs-review" ? <VerificationView held={held} onReviewed={() => setActivityRevision((value) => value + 1)} /> : verificationNotice}
         {view === "this-month" && <MonthOverview lens={lens} monthly={monthly} balances={balances} state={state} scope={scope} insights={<><RecurringView recurring={recurring} loadError={recurringError} /><ReviewView review={review} loadError={reviewError} onReview={reviewSelectedActivity} /></>} />}
         {view === "all-activity" && <section className="view-intro"><p className="eyebrow">Your private record</p><h1>All activity</h1><p className="scope-note">Scope: {scope}</p><p className="intro">Search a person, account, place, or anything else you remember.</p></section>}
         {view === "people-places" && <MerchantView scope={scope} flows={lens.lens} peoplePlaces={peoplePlaces} query={state.query} onSearch={(query) => changeScope({ query, offset: undefined, selected: undefined })} onShowActivity={(patch) => changeScope(patch, "all-activity")} loadError={peoplePlacesError} />}

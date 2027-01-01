@@ -108,6 +108,7 @@ def test_workspace_context_exposes_dates_and_account_currencies(tmp_path: Path) 
         "latestMonthStart": "2026-04-01",
         "latestMonthEnd": "2026-05-01",
         "accounts": [{"account": "Everyday account", "currencies": ["AED"]}],
+        "isDemo": False,
     }
 
 
@@ -148,6 +149,7 @@ def test_workspace_context_reads_ordered_values_from_the_trusted_mart(tmp_path: 
             {"account": "Everyday account", "currencies": ["AED", "USD"]},
             {"account": "Savings", "currencies": ["AED", "USD"]},
         ],
+        "isDemo": False,
     }
 
 
@@ -163,6 +165,7 @@ def test_workspace_context_is_empty_when_the_trusted_mart_is_unavailable(tmp_pat
         "latestMonthStart": None,
         "latestMonthEnd": None,
         "accounts": [],
+        "isDemo": False,
     }
 
 

@@ -33,7 +33,7 @@ from spend_memory.storage.database import (
     insert_rows,
     open_database,
 )
-from spend_memory.storage.repository import apply_migrations
+from spend_memory.storage.repository import apply_migrations, holds_only_demo_data
 
 if TYPE_CHECKING:
     from spend_memory.enrichment.service import RefreshResult
@@ -771,6 +771,7 @@ class EnrichmentRepository:
                 "latest_month_start": None,
                 "latest_month_end": None,
                 "accounts": (),
+                "is_demo": holds_only_demo_data(self.database_path),
             }
         accounts: dict[str, list[str]] = {}
         for account, currency in rows:
@@ -794,6 +795,7 @@ class EnrichmentRepository:
                 {"account": account, "currencies": tuple(currencies)}
                 for account, currencies in accounts.items()
             ),
+            "is_demo": holds_only_demo_data(self.database_path),
         }
 
     def replace_merchant_annotations(

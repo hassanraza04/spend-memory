@@ -62,7 +62,7 @@ cd spend-memory
 docker compose up --build -d
 ```
 
-Open [http://127.0.0.1:3000](http://127.0.0.1:3000) and choose **Explore the synthetic demo**, or **Import a statement** to use your own file. Clear the demo before importing personal statements.
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000) and choose **Explore the synthetic demo**, or **Import a statement** to use your own file. To add more statements later, choose **Import** at the top of any screen. Clear the demo before importing personal statements.
 
 `docker compose down` stops the app and keeps your data. `make clean-demo` also deletes the data volume, including any statements you imported.
 

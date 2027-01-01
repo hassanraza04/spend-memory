@@ -833,6 +833,17 @@ class ImportRepository:
             raise ImportRepositoryError(error_code)
 
 
+def holds_only_demo_data(database_path: Path) -> bool:
+    """Return whether the workspace has documents and all of them are synthetic."""
+    try:
+        with open_database(database_path) as connection:
+            return connection.execute(
+                "SELECT coalesce(bool_and(coalesce(is_demo, false)), false) FROM source_documents"
+            ).fetchone()[0]
+    except duckdb.CatalogException:
+        return False
+
+
 def _extension_for(mime_type: str) -> str:
     return {
         "application/pdf": ".pdf",

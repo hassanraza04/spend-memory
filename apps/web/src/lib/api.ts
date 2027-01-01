@@ -33,6 +33,7 @@ export type WorkspaceContext = {
   latestMonthStart: string | null;
   latestMonthEnd: string | null;
   accounts: { account: string; currencies: string[] }[];
+  isDemo?: boolean;
 };
 
 export type Transaction = {
@@ -134,6 +135,10 @@ export class ApiClient {
 
   async resetDemo(): Promise<LocalDataResult> {
     return this.request<LocalDataResult>("/demo/reset", { method: "POST" });
+  }
+
+  async clearDemo(): Promise<LocalDataResult> {
+    return this.request<LocalDataResult>("/demo", { method: "DELETE" });
   }
 
   async deleteLocalData(): Promise<LocalDataResult> {
