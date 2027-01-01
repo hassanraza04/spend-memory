@@ -5,7 +5,9 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from itertools import pairwise
 
 from spend_memory.ingestion.base import ParsedRawTransaction
 from spend_memory.ingestion.registry import ParserErrorCode, StatementParserError
@@ -18,6 +20,7 @@ from spend_memory.ingestion.values import (
     find_currency,
     minor_units,
     parse_amount,
+    stated_currencies,
 )
 
 
@@ -39,6 +42,9 @@ class TableRow:
     source_text: str = ""
     confidence: float = 1.0
     date_is_carried: bool = False
+    # Held for review unless the running balance confirms the amount.
+    is_doubtful: bool = False
+    has_value_date: bool = False
 
     def debit_or_credit(self) -> str:
         """Return the printed amount, whichever column the bank put it in."""
@@ -58,10 +64,16 @@ _CARD = re.compile(
     re.IGNORECASE,
 )
 _CARD_PAYMENT = re.compile(
-    r"payment.{0,20}(?:received|thank)|thank you|\brefund|\breversal|\bcashback", re.IGNORECASE
+    r"payment.{0,20}(?:received|thank)|thank you|\bauto ?pay|\brefund|\breversal|\bcashback", re.IGNORECASE
 )
 _MONEY_IN = re.compile(
     r"\bsalary|\bdeposit|\brefund|\breversal|\bcredit|\breceived|\binward|\bprofit\b|\binterest paid",
+    re.IGNORECASE,
+)
+# Money that reaches an account, and never a card.
+_INCOME = re.compile(
+    r"\bsalary|\bpayroll|\bdeposit|\bprofit (?:paid|credit)|\binterest (?:paid|earned|credit)|"
+    r"\binward|\b(?:transfer|received) from",
     re.IGNORECASE,
 )
 _ACCOUNT_LABEL = re.compile(
@@ -75,14 +87,16 @@ def is_balance_label(description: str) -> bool:
     return _BALANCE_LABEL.match(description) is not None
 
 
-def _is_balance_only(rows: Sequence[TableRow], index: int, scanned: bool) -> bool:
+def _is_balance_only(
+    rows: Sequence[TableRow], index: int, *, scanned: bool, moves_balance: bool
+) -> bool:
     """A dated opening or closing line, which some banks label in their own words."""
     row = rows[index]
     if row.debit_or_credit() or not row.balance:
         return False
     if re.search(r"balance|forward|opening|closing", row.description, re.IGNORECASE):
         return True
-    return not scanned and index in {0, len(rows) - 1}
+    return not scanned and not moves_balance and index in {0, len(rows) - 1}
 
 
 def find_account(text: str) -> str | None:
@@ -102,12 +116,18 @@ def build_transactions(
     rows: Sequence[TableRow],
     *,
     context: str,
+    heading: str | None = None,
     method: str,
     currency: str | None = None,
     scanned: bool = False,
 ) -> list[ParsedRawTransaction]:
-    """Validate rows together, because signs and dates depend on their neighbours."""
-    statement_currency = currency or find_currency(context)
+    """Validate rows together, because signs and dates depend on their neighbours.
+
+    The heading is the part of the context printed before the rows.
+    """
+    table_lines = {line for row in rows for line in row.source_text.splitlines()}
+    statement_currency = currency or find_currency(context, table_lines, scanned=scanned)
+    has_two_currencies = len(stated_currencies(context, table_lines)) > 1
     row_currencies = [
         currency_from_token(row.currency) or statement_currency for row in rows
     ]
@@ -123,8 +143,23 @@ def build_transactions(
     if dates.missing_year:
         raise StatementParserError(ParserErrorCode.YEAR_NOT_FOUND)
     reader = _MoneyReader(rows, [currency_decimals(code) for code in row_currencies], scanned)
-    is_card = _CARD.search(context) is not None
-    signed, guessed = reader.signed_amounts(is_card=is_card)
+    is_card = _CARD.search(context if heading is None else heading) is not None
+    has_income = reader.has_income()
+    signed, guessed = reader.signed_amounts(
+        is_card=is_card and not has_income, has_income=has_income
+    )
+    if is_card and has_income:
+        # The heading says card and the rows say account, so neither settles the signs.
+        guessed.update(range(len(rows)))
+        is_card = False
+    prints_every_date = any(
+        above.date == below.date and not (above.date_is_carried or below.date_is_carried)
+        for above, below in pairwise(rows)
+        if above.date
+    )
+    read_dates = sorted(found for text in date_texts if (found := dates.read(text)))
+    usual = read_dates[len(read_dates) // 2] if read_dates else None
+    newest_likely = datetime.now(tz=UTC).date() + timedelta(days=31)
     corrected = reader.correct_misread_amounts() if scanned else {}
     for index, change in corrected.items():
         known = signed[index]
@@ -138,7 +173,9 @@ def build_transactions(
     transactions: list[ParsedRawTransaction] = []
     unreadable = 0
     for index, row in enumerate(rows):
-        if is_balance_label(row.description) or _is_balance_only(rows, index, scanned):
+        if is_balance_label(row.description) or _is_balance_only(
+            rows, index, scanned=scanned, moves_balance=bool(reader.change(index))
+        ):
             continue
         row_currency = row_currencies[index]
         posted = dates.read(date_texts[index])
@@ -149,10 +186,16 @@ def build_transactions(
         if posted is None or minor is None:
             unreadable += 1
         confidence = row.confidence
+        is_doubtful = row.is_doubtful or row.date_is_carried and prints_every_date
         if (
             index in guessed
             or index in corrected
-            or dates.assumed_order
+            or has_two_currencies and not row.currency
+            or is_doubtful and not reader.confirms(index, signed[index], is_card=is_card)
+            or dates.is_doubtful(date_texts[index])
+            or posted is None
+            or posted > newest_likely
+            or scanned and abs(posted - usual) > timedelta(days=200)
             or reader.contradicts_balance(index, signed[index], is_card=is_card)
         ):
             confidence = min(confidence, _ASSUMED_CONFIDENCE)
@@ -206,10 +249,29 @@ class _MoneyReader:
         # Where amounts show cents, OCR lost the point in any that seem to have none.
         needs_cents = scanned and sum(printed) * 2 > len(printed)
 
+        marks = {
+            match.group(1)
+            for row in rows
+            for text in (row.debit, row.credit, row.amount, row.balance)
+            if (match := re.search(r"([.,])\d{2}\D*\Z", text))
+        }
+        decimal_mark = marks.pop() if len(marks) == 1 else None
+
         def read(text: str, index: int) -> Amount | None:
             if needs_cents and not has_cents(text, index):
                 return None
-            return parse_amount(text, decimals=decimals[index], scanned=scanned)
+            return parse_amount(
+                text, decimals=decimals[index], scanned=scanned, decimal_mark=decimal_mark
+            )
+
+        self._scanned = scanned
+        # Nothing else on the statement shows whether 1.234 is a thousand or a fraction.
+        self._unclear = {
+            index
+            for index, row in enumerate(rows)
+            if decimals[index] == 2 and not decimal_mark
+            and re.search(r"(?<![\d.,])[1-9]\d{0,2}\.\d{3}\D*\Z", row.debit_or_credit())
+        }
 
         self._debits = [read(row.debit, index) for index, row in enumerate(rows)]
         self._credits = [read(row.credit, index) for index, row in enumerate(rows)]
@@ -221,6 +283,25 @@ class _MoneyReader:
         ]
         self._balances = [None if item is None else item.signed for item in balances]
         self._changes = self._balance_changes()
+
+    def change(self, index: int) -> Decimal | None:
+        return self._changes[index]
+
+    def confirms(self, index: int, signed: Decimal | None, *, is_card: bool) -> bool:
+        change = self._changes[index]
+        return change is not None and signed is not None and change == (-signed if is_card else signed)
+
+    def has_income(self) -> bool:
+        """Whether one unlabelled amount column shows money only an account receives."""
+        return any(
+            amount is not None
+            and amount.value
+            and amount.sign >= 0
+            and not _kind_sign(row.kind)
+            and not re.search(r"cr", row.amount, re.IGNORECASE)
+            and _INCOME.search(row.description)
+            for row, amount in zip(self._rows, self._amounts, strict=True)
+        )
 
     def _unsigned(self, index: int) -> Decimal | None:
         """The row's one non-zero amount, or None when there is none or several."""
@@ -317,10 +398,17 @@ class _MoneyReader:
                 agreeing += abs(change) == value
         return agreeing, checked
 
-    def signed_amounts(self, *, is_card: bool) -> tuple[list[Decimal | None], set[int]]:
+    def signed_amounts(
+        self, *, is_card: bool, has_income: bool = False
+    ) -> tuple[list[Decimal | None], set[int]]:
         """Return signed values, and the rows whose direction had to be guessed."""
         signed: list[Decimal | None] = []
-        guessed: set[int] = set()
+        guessed: set[int] = set(self._unclear)
+        if self._scanned:
+            guessed |= self._misread_digits()
+        kinds = [_kind_sign(row.kind) for row in self._rows]
+        names_direction = sum(map(bool, kinds)) * 2 > len(kinds)
+        reversed_debits, reversed_credits = self._reversals()
         unmarked: list[int] = []
         for index, row in enumerate(self._rows):
             value = self._unsigned(index)
@@ -335,16 +423,72 @@ class _MoneyReader:
                 is_zero = bool(printed) and all(item and not item.value for item in printed)
                 signed.append(Decimal(0) if is_zero else None)
             elif amount is None or not amount.value:
-                # A minus sign inside a debit column repeats what the column says.
                 is_debit = self._debits[index] is not None and self._debits[index].value
+                if index in (reversed_debits if is_debit else reversed_credits):
+                    value = -value
+                    if self._changes[index] != (-value if is_debit else value):
+                        guessed.add(index)
                 signed.append(-value if is_debit else value)
-            elif (kind := _kind_sign(row.kind)) != 0:
-                signed.append(value * kind)
+            elif kinds[index]:
+                signed.append(value * kinds[index])
+            elif names_direction and not amount.sign:
+                # The other rows say debit or credit, and here the word was not legible.
+                signed.append(value)
+                self._guess(index, signed, guessed, is_card)
             else:
                 signed.append(amount.signed if amount.sign else value)
                 unmarked.append(index)
-        self._resolve_single_column(signed, unmarked, guessed, is_card)
+            if value is not None and not self._scanned and self._has_stray_text(index):
+                guessed.add(index)
+        self._resolve_single_column(signed, unmarked, guessed, is_card, has_income)
         return signed, guessed
+
+    def _misread_digits(self) -> set[int]:
+        """Scanned amounts that parse, but look as if a digit was lost or changed."""
+        texts = [row.debit_or_credit() for row in self._rows]
+        # A $ is a misread 8 where the other amounts have no dollar sign.
+        odd = r"(?<![\d.,])0\d+[.,]|\d[.,]{2,}\d"
+        if sum("$" in text for text in texts) * 2 < len(texts):
+            odd += r"|\$"
+        return {
+            index
+            for index, text in enumerate(texts)
+            if re.search(odd, text)
+            and (self._changes[index] is None or abs(self._changes[index]) != self._unsigned(index))
+        }
+
+    def _has_stray_text(self, index: int) -> bool:
+        """Words in one amount column mean that the row's cells have shifted."""
+        row = self._rows[index]
+        return any(
+            amount is None and re.search(r"\d|[^\W\d_]{4}", text)
+            for text, amount in (
+                (row.debit, self._debits[index]),
+                (row.credit, self._credits[index]),
+                (row.amount, self._amounts[index]),
+            )
+        )
+
+    def _reversals(self) -> tuple[set[int], set[int]]:
+        """Rows that take money back out of the debit or credit column they are in.
+
+        A minus on every debit only repeats what the column says. A minus on some of
+        them is money coming back. A credit column has no such habit.
+        """
+
+        def minus(texts: list[str], amounts: Sequence[Amount | None]) -> set[int]:
+            return {
+                index
+                for index, (text, amount) in enumerate(zip(texts, amounts, strict=True))
+                if amount and amount.sign < 0 and not re.search(r"D", text, re.IGNORECASE)
+            }
+
+        credits = minus([row.credit for row in self._rows], self._credits)
+        debits = minus([row.debit for row in self._rows], self._debits)
+        plain = {index for index, item in enumerate(self._debits) if item and item.value} - debits
+        if not plain:
+            return set(), credits
+        return plain if len(debits) > len(plain) else debits, credits
 
     def _resolve_single_column(
         self,
@@ -352,6 +496,7 @@ class _MoneyReader:
         rows: list[int],
         guessed: set[int],
         is_card: bool,
+        has_income: bool,
     ) -> None:
         rows = [index for index in rows if not is_balance_label(self._rows[index].description)]
         if not rows:
@@ -373,23 +518,33 @@ class _MoneyReader:
             for index in rows:
                 if index in checked:
                     signed[index] = -self._changes[index] if is_card else self._changes[index]
-                elif has_minus or has_plus:
+                elif signs[index] or has_minus != has_plus:
                     sign = signs[index] or (1 if has_minus else -1)
                     signed[index] = self._unsigned(index) * (-sign if inverted else sign)
                 else:
                     self._guess(index, signed, guessed, is_card)
             return
+        if has_minus and has_plus:
+            for index in rows:
+                if not signs[index]:
+                    self._guess(index, signed, guessed, is_card)
+            return
         if has_minus:
-            payments = [
-                index for index in rows if _CARD_PAYMENT.search(self._rows[index].description)
-            ]
-            negative_payments = sum(signs[index] < 0 for index in payments)
-            charges_are_positive = (
-                negative_payments * 2 > len(payments) if payments else is_card
-            )
-            if charges_are_positive:
+            is_inverted, is_doubtful = self._convention(rows, signs, is_card, has_income)
+            if is_inverted:
                 for index in rows:
                     signed[index] = -signed[index]
+            if is_doubtful:
+                guessed.update(rows)
+            if self._scanned:
+                # OCR drops minus signs, so a row without one needs its wording to agree.
+                words = _CARD_PAYMENT if is_inverted else _MONEY_IN
+                guessed.update(
+                    index
+                    for index in rows
+                    if not signs[index]
+                    and is_inverted == bool(words.search(self._rows[index].description))
+                )
             return
         if has_plus:
             for index in rows:
@@ -401,6 +556,29 @@ class _MoneyReader:
                 self._guess(index, signed, guessed, is_card)
             return
         raise StatementParserError(ParserErrorCode.DIRECTION_NOT_FOUND)
+
+    def _convention(
+        self, rows: Sequence[int], signs: dict[int, int], is_card: bool, has_income: bool
+    ) -> tuple[bool, bool]:
+        """Say whether a minus means money in, and whether that is in doubt.
+
+        Accounts print spending with a minus. Many cards print it without one, and a
+        minus on payments instead.
+        """
+        if has_income:
+            return False, False
+        payments = {
+            index for index in rows if _CARD_PAYMENT.search(self._rows[index].description)
+        }
+        minus_payments = sum(signs[index] < 0 for index in payments)
+        others = [signs[index] for index in rows if index not in payments]
+        minus = sum(sign < 0 for sign in others)
+        plain = len(others) - minus
+        if minus_payments * 2 > len(payments):
+            return plain >= minus, not (is_card and plain > minus)
+        if payments:
+            return False, plain > minus
+        return is_card and plain > minus, plain == minus if is_card else plain > minus
 
     def _guess(
         self, index: int, signed: list[Decimal | None], guessed: set[int], is_card: bool

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
@@ -32,8 +32,9 @@ _SYMBOLS = {
     "S$": "SGD",
     "HK$": "HKD",
     "NZ$": "NZD",
-    "$": "USD",
 }
+# Many countries print a bare dollar sign, so it marks money but names no currency.
+_UNIT_MARKS = ("$", *_SYMBOLS)
 _LOCAL_NAMES = {"DHS": "AED", "DH": "AED", "AED": "AED", "SR": "SAR", "KD": "KWD", "RM": "MYR"}
 _IBAN_CURRENCY = {
     "AE": "AED", "PK": "PKR", "SA": "SAR", "GB": "GBP", "KW": "KWD", "BH": "BHD",
@@ -54,6 +55,7 @@ _COUNTRY_HINTS = (
     (r"\bOMAN\b", "OMR"),
     (r"\bQATAR\b", "QAR"),
     (r"\bSORT CODE\b|\bPOUNDS? STERLING\b", "GBP"),
+    (r"\bMEMBER FDIC\b|\bROUTING (?:NO\b|NUMBER)", "USD"),
 )
 
 _NUMBER = re.compile(r"\d[\d.,' \u00a0\u202f]*\Z|[.,]\d{1,3}\Z")
@@ -87,9 +89,14 @@ def minor_units(value: Decimal, currency: str | None) -> int | None:
     return int(scaled) if scaled == scaled.to_integral_value() else None
 
 
-def parse_amount(text: str, *, decimals: int = 2, scanned: bool = False) -> Amount | None:
-    """Parse one printed amount, or return None when it is not clearly an amount."""
-    rest = text.strip().translate(_MINUS)
+def parse_amount(
+    text: str, *, decimals: int = 2, scanned: bool = False, decimal_mark: str | None = None
+) -> Amount | None:
+    """Parse one printed amount, or return None when it is not clearly an amount.
+
+    Pass decimal_mark when the other amounts show which separator starts the cents.
+    """
+    rest = text.strip().translate(_MINUS).removesuffix("/-")
     if scanned:
         # Speckle beside a number reads as punctuation.
         rest = re.sub(r"[~*_:;=]", "", rest).strip(" .,")
@@ -112,7 +119,7 @@ def parse_amount(text: str, *, decimals: int = 2, scanned: bool = False) -> Amou
         rest = rest.translate(_SCANNED_DIGITS)
         if re.search(r"[.,]\d\Z", rest):
             return None  # A digit after the separator was lost.
-    value = _number(rest, decimals)
+    value = _number(rest, decimals, decimal_mark)
     if value is None:
         return None
     return Amount(value, min(signs, default=0))
@@ -120,7 +127,7 @@ def parse_amount(text: str, *, decimals: int = 2, scanned: bool = False) -> Amou
 
 def _strip_currency(text: str) -> str:
     upper = text.upper()
-    tokens = (*CURRENCIES, *_LOCAL_NAMES, "RS.", "RS", "DHS.", *_SYMBOLS)
+    tokens = (*CURRENCIES, *_LOCAL_NAMES, "RS.", "RS", "DHS.", *_UNIT_MARKS)
     for token in sorted(tokens, key=len, reverse=True):
         if upper.startswith(token):
             return text[len(token) :].strip()
@@ -129,7 +136,7 @@ def _strip_currency(text: str) -> str:
     return text
 
 
-def _number(text: str, decimals: int) -> Decimal | None:
+def _number(text: str, decimals: int, decimal_mark: str | None) -> Decimal | None:
     if not _NUMBER.match(text):
         return None
     compact = re.sub(r"[ \u00a0\u202f']", " ", text)
@@ -144,8 +151,10 @@ def _number(text: str, decimals: int) -> Decimal | None:
     if len(tail) == 3:
         # 1.234 is a thousands group unless the statement prints three decimals.
         is_decimal = not repeated and (
-            len(set(separators)) == 2 or (decimals == 3 and last == ".") or not head
+            len(set(separators)) == 2 or (decimals == 3 and last == ".") or head in {"", "0"}
         )
+        if not is_decimal and last == decimal_mark:
+            return None
     elif 1 <= len(tail) <= 2:
         is_decimal = True
     else:
@@ -244,6 +253,13 @@ def _build(parts: dict[str, str | None], order: str, default_year: int | None) -
         return None
 
 
+_STATEMENT_DATE = re.compile(
+    r"\bstatement\b|\bperiod\b|\bbilling\b|\bcycle\b|\bfrom\b|\bas (?:of|on|at)\b", re.IGNORECASE
+)
+_OFFER_DATE = re.compile(r"\bvalid|\bexpir|\boffer|\buntil\b", re.IGNORECASE)
+_SAME_STATEMENT = timedelta(days=60)
+
+
 class DateReader:
     """Resolve day/month order and missing years from the whole statement."""
 
@@ -258,13 +274,48 @@ class DateReader:
         ]
         self.assumed_order = False
         self._order = self._find_order(rows, printed, currency)
-        known = [
-            value for parts in (*printed, *rows) if parts.get("year")
-            and (value := _build(parts, self._order, None)) is not None
-        ]
-        self._latest = max(known, default=None)
+        self._latest, self._is_year_doubtful = self._find_latest(rows, context)
         self.missing_year = self._latest is None and any(
             not parts.get("year") for parts in rows
+        )
+
+    def _find_latest(
+        self, rows: list[dict[str, str | None]], context: str
+    ) -> tuple[date | None, bool]:
+        """Date the statement, and say whether its printed dates leave the year open."""
+        in_rows = [value for parts in rows if (value := _build(parts, self._order, None))]
+        if in_rows:
+            return max(in_rows), False
+        periods: list[date] = []
+        others: list[date] = []
+        offers: list[date] = []
+        for line in context.splitlines():
+            found = [
+                value
+                for text in _DATES_IN_TEXT.findall(line)
+                for parts in _matches(text)
+                if (value := _build(parts, self._order, None)) is not None
+            ]
+            if not found:
+                continue
+            is_range = len(found) == 2 and 5 <= (found[1] - found[0]).days <= 100
+            if _OFFER_DATE.search(line):
+                offers.append(max(found))
+            elif is_range or _STATEMENT_DATE.search(line):
+                periods.append(max(found))
+            else:
+                others.extend(found)
+        for group in (periods, others):
+            if group:
+                return max(group), max(group) - min(group) > _SAME_STATEMENT
+        return max(offers, default=None), True
+
+    def is_doubtful(self, text: str) -> bool:
+        """Whether this date rests on an assumed day order or year."""
+        return any(
+            self.assumed_order and parts.get("first")
+            or self._is_year_doubtful and not parts.get("year")
+            for parts in _matches(text)
         )
 
     def read(self, text: str) -> date | None:
@@ -328,6 +379,8 @@ _LABELLED_BEFORE = re.compile(rf"\b({_ISO_CODES})\b\s*(?:ACCOUNT|CURRENCY)\b")
 _IBAN = re.compile(r"\b([A-Z]{2})\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?\b")
 # A scan can space an IBAN wrongly, but its label and country code still show.
 _LABELLED_IBAN = re.compile(r"\bIBAN\W*(?:(?:NO|NUMBER)\b\W*)?([A-Z]{2}) ?\d{2}")
+# A heading that names the currency outright, one for each account on a statement.
+_STATED = re.compile(rf"\b(?:CURRENCY|CCY)\b[^A-Z0-9\n]{{0,6}}({_ISO_CODES})\b")
 _BRACKETED = re.compile(rf"[(\[]\s*({_ISO_CODES})\s*[)\]]")
 _ROW_AMOUNT = re.compile(r"\d[.,]\d{2,3}\b")
 
@@ -340,15 +393,34 @@ def currency_from_token(text: str) -> str | None:
     return _LOCAL_NAMES.get(token) or _SYMBOLS.get(token)
 
 
-def find_currency(text: str) -> str | None:
+def is_currency_unit(text: str) -> bool:
+    return text.strip(" ()[]") == "$" or currency_from_token(text) is not None
+
+
+def stated_currencies(text: str, table_lines: Collection[str] = ()) -> set[str]:
+    """Every currency named by a heading outside the rows."""
+    lines = (line for line in text.splitlines() if line not in table_lines)
+    return set(_STATED.findall("\n".join(lines).upper()))
+
+
+def find_currency(
+    text: str, table_lines: Collection[str] = (), *, scanned: bool = False
+) -> str | None:
     """Find the account currency, trusting explicit labels over weaker hints.
 
     Rows name merchants, places and foreign amounts, so only the wording around
-    the table counts, unless nearly every row prints the same currency.
+    the table counts, unless nearly every row prints the same currency. In a scan, a
+    lone symbol is as likely to be a misread letter.
     """
-    lines = text.upper().splitlines()
-    rows = [line for line in lines if _ROW_AMOUNT.search(line)]
-    around = "\n".join(line for line in lines if not _ROW_AMOUNT.search(line))
+    rows, others = [], []
+    for line in text.splitlines():
+        is_row = line in table_lines or _ROW_AMOUNT.search(line)
+        (rows if is_row else others).append(line.upper())
+    around = "\n".join(others)
+    if len(stated_currencies(around)) > 1:
+        return None
+    if len(set(_BRACKETED.findall(around))) > 1:
+        return None
     for pattern in (_LABELLED, _LABELLED_BEFORE, _BRACKETED):
         if match := pattern.search(around):
             return match.group(1)
@@ -362,7 +434,7 @@ def find_currency(text: str) -> str | None:
         return "AED"
     if codes := set(re.findall(rf"\b({_ISO_CODES})\b", around)) - {"TRY"}:
         return codes.pop() if len(codes) == 1 else None
-    for count, places in ((1, [around]), (0.6 * len(rows), rows)):
+    for count, places in ((0 if scanned else 1, [around]), (0.6 * len(rows), rows)):
         for name in (*sorted(CURRENCIES - {"TRY"}), "DHS", "DH", *sorted(_SYMBOLS, key=len, reverse=True)):
             pattern = rf"\b{name}\b" if name.isalpha() else re.escape(name)
             if count and sum(bool(re.search(pattern, place)) for place in places) >= count:

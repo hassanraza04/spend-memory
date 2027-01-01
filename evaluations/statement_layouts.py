@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import random
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from io import BytesIO
 
@@ -79,6 +79,7 @@ class Layout:
     font: str = "Helvetica"
     style: str = "table"  # table, sections or list
     extra: dict[str, Callable[[Entry, int], str]] = field(default_factory=dict)
+    merchants: dict[str, str] = field(default_factory=dict)  # descriptions to replace
 
 
 def ledger(layout: Layout) -> list[Entry]:
@@ -91,6 +92,7 @@ def ledger(layout: Layout) -> list[Entry]:
         posted += timedelta(days=rng.choice((0, 1, 1, 2, 3)))
         income = rng.random() < 0.2
         description = rng.choice(_INCOME if income else _MERCHANTS)
+        description = layout.merchants.get(description, description)
         minor = rng.randint(3 * scale, (4_000 if income else 900) * scale)
         if layout.decimals == 3:
             minor = minor // 5 * 5
@@ -589,6 +591,67 @@ _CURRENCY_LINES = {
     "EUR": ("Currency: EUR", "IBAN DE89370400440532013000"),
     "USD": ("Currency: USD", "All amounts in USD"),
 }
+
+
+KINDS = ("running balance", "no balance", "credit card", "currency not named")
+_CARD_MERCHANTS = {
+    "SALARY TRANSFER": "PAYMENT THANK YOU",
+    "CASH DEPOSIT BRANCH 12": "AUTOPAY RECEIVED",
+}
+
+
+def layout_of_kind(seed: int, kind: str) -> Layout:
+    """Take away one thing that the reader could otherwise rely on."""
+    layout = random_layout(seed)
+    if kind == "running balance":
+        return layout
+    rng = random.Random(f"{kind}-{seed}")
+    name = f"{kind} {seed}"
+    if kind == "currency not named":
+        dollars = rng.random() < 0.5
+        money = layout.money
+        return replace(
+            layout,
+            name=name,
+            preamble=tuple(
+                line for line in layout.preamble if line not in _CURRENCY_LINES[layout.currency]
+            ),
+            currency="USD" if dollars else layout.currency,
+            money=(lambda minor: f"${Layout.money(minor)}") if dollars else money,
+        )
+    layout = replace(
+        layout,
+        name=name,
+        columns=tuple(col for col in layout.columns if col.role != "balance"),
+        opening_row=None,
+        closing_rows=(),
+    )
+    if kind == "no balance":
+        return layout
+    convention = rng.choice(("credits marked CR", "payments printed with a minus", "two columns"))
+    amounts = [col for col in layout.columns if col.role in {"debit", "credit", "amount", "kind"}]
+    others = tuple(col for col in layout.columns if col not in amounts)
+    first, last = amounts[0], amounts[-1]
+    if convention == "two columns":
+        placed = (
+            replace(first, role="debit", title=rng.choice(("Charges", "Purchases", "Debits"))),
+            Col("credit", rng.choice(("Payments", "Credits")), first.x + 75, first.align),
+        )
+    else:
+        placed = (replace(first, role="amount", title=rng.choice(("Amount", "Transaction Amount"))),)
+    signed = {
+        "credits marked CR": lambda minor, show: show(abs(minor)) + (" CR" if minor > 0 else ""),
+        "payments printed with a minus": lambda minor, show: ("-" if minor > 0 else "") + show(abs(minor)),
+    }.get(convention, layout.signed)
+    title = rng.choice(("Credit Card Statement", "Your credit card account", "Card statement"))
+    return replace(
+        layout,
+        columns=(*others, *placed),
+        signed=signed,
+        preamble=(title, "Card Number 4444 XXXX XXXX 1234", *layout.preamble[2:]),
+        wide=layout.wide or last.x > 430,
+        merchants=_CARD_MERCHANTS,
+    )
 
 
 def random_layout(seed: int) -> Layout:

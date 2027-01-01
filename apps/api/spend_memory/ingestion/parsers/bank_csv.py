@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from statistics import median_low
 
 from spend_memory.ingestion import columns
 from spend_memory.ingestion.base import ParsedRawTransaction, ParserCapabilities
@@ -15,10 +17,13 @@ from spend_memory.ingestion.statement import (
 from spend_memory.ingestion.values import looks_like_date, parse_amount
 
 _MAX_PREAMBLE_RECORDS = 40
-_NOT_POSTED = frozenset({"reverted", "declined", "failed", "cancelled", "canceled", "rejected"})
+_NOT_POSTED = re.compile(r"\b(?:revert|declin|fail|cancel|reject)", re.IGNORECASE)
+_NOT_YET_POSTED = re.compile(r"\b(?:pending|authori[sz]|on hold|processing)", re.IGNORECASE)
+_HELD = 0.5
 _DIRECTION_WORDS = frozenset({"debit", "credit", "dr", "cr"})
 
 _Record = tuple[int, list[str]]
+_Header = tuple[int, list[str | None]]
 
 
 @dataclass(frozen=True)
@@ -48,25 +53,44 @@ class BankCsvParser:
         if header is not None:
             roles = header[1]
             body = records[header[0] + 1 :]
-            context = "\n".join(" ".join(cells) for _, cells in records[: header[0] + 1])
+            context = "\n".join(
+                [*(" ".join(cells) for _, cells in records[: header[0]]), _names_used(header, records)]
+            )
         else:
             roles = _roles_from_values(records)
             body = records
             context = ""
-        rows = [
-            row
-            for line, cells in body
-            if (row := _table_row(line, cells, roles)) is not None
-        ]
+        # An export that ends every line with a separator has one cell too many throughout.
+        width = max(len(roles), median_low([len(cells) for _, cells in body] or [0]))
+        rows = []
+        for record in body:
+            if header is not None and (next_header := _find_header([record])):
+                roles = next_header[1]
+                context += "\n" + _names_used(next_header, [record])
+                width = max(len(roles), len(record[1]))
+            elif (row := _table_row(*record, roles)) is not None:
+                if len(record[1]) > width or any(record[1][len(roles) :]):
+                    row.confidence = _HELD
+                rows.append(row)
         return build_transactions(
             rows, context=context, method="delimited_text", currency=self.currency
         )
 
 
-def _find_header(records: Sequence[_Record]) -> tuple[int, list[str | None]] | None:
+def _names_used(header: _Header, records: Sequence[_Record]) -> str:
+    """Column names, without the currencies of amounts that are not read."""
+    index, roles = header
+    return " ".join(
+        cell
+        for cell, role in zip(records[index][1], roles, strict=True)
+        if role not in {None, columns.IGNORED} or "amount" not in cell.lower()
+    )
+
+
+def _find_header(records: Sequence[_Record]) -> _Header | None:
     for index, (_, cells) in enumerate(records[:_MAX_PREAMBLE_RECORDS]):
         roles = [columns.column_role(cell, is_whole_cell=True) for cell in cells]
-        roles = columns.settle_payments(roles)
+        roles = columns.settle_roles(roles)
         if columns.DATE not in roles and columns.VALUE_DATE in roles:
             roles[roles.index(columns.VALUE_DATE)] = columns.DATE
         if columns.DATE in roles and {columns.AMOUNT, columns.DEBIT, columns.CREDIT} & set(roles):
@@ -109,6 +133,7 @@ def _roles_from_values(records: Sequence[_Record]) -> list[str | None]:
 def _table_row(line: int, cells: list[str], roles: Sequence[str | None]) -> TableRow | None:
     values: dict[str, str] = {}
     descriptions: list[str] = []
+    is_disputed = False
     for role, cell in zip(roles, cells, strict=False):
         if role is None or not cell:
             continue
@@ -118,8 +143,10 @@ def _table_row(line: int, cells: list[str], roles: Sequence[str | None]) -> Tabl
             elif cell not in descriptions:
                 descriptions.append(cell)
         else:
+            is_disputed |= role == columns.AMOUNT and values.get(role, cell) != cell
             values.setdefault(role, cell)
-    if values.get(columns.STATUS, "").lower() in _NOT_POSTED:
+    status = values.get(columns.STATUS, "")
+    if _NOT_POSTED.search(status):
         return None
     if columns.DATE not in values and not any(
         values.get(role) for role in (columns.DEBIT, columns.CREDIT, columns.AMOUNT)
@@ -137,4 +164,6 @@ def _table_row(line: int, cells: list[str], roles: Sequence[str | None]) -> Tabl
         account=values.get(columns.ACCOUNT, ""),
         row=line,
         source_text=" | ".join(cells),
+        confidence=_HELD if _NOT_YET_POSTED.search(status) else 1.0,
+        is_doubtful=is_disputed,
     )

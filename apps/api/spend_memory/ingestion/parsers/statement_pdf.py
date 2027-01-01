@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from itertools import takewhile
 
 import fitz
 
@@ -80,14 +82,34 @@ class StatementTablePdfParser:
         return build_transactions(
             rows,
             context=_text(pages),
+            heading=_heading(pages, rows),
             method="ocr:tesseract" if scanned else "embedded_text",
             currency=self.currency,
             scanned=scanned,
         )
 
     def _read(self, pages: list[Page]) -> tuple[TableRow, ...]:
-        decimals = currency_decimals(self.currency or find_currency(_text(pages)))
-        return read_tables([replace(page, decimals=decimals) for page in pages]).rows
+        text = _text(pages)
+        scanned = any(page.scanned for page in pages)
+        decimals = currency_decimals(self.currency or find_currency(text, scanned=scanned))
+        rows = read_tables([replace(page, decimals=decimals) for page in pages]).rows
+        # Once the rows are known, foreign currencies named inside them no longer count.
+        known = currency_decimals(
+            self.currency or find_currency(text, _table_lines(rows), scanned=scanned)
+        )
+        if known == decimals:
+            return rows
+        return read_tables([replace(page, decimals=known) for page in pages]).rows
+
+
+def _table_lines(rows: Sequence[TableRow]) -> set[str]:
+    return {line for row in rows for line in row.source_text.splitlines()}
+
+
+def _heading(pages: list[Page], rows: Sequence[TableRow]) -> str:
+    """The wording above the first row, without the adverts that can follow the table."""
+    table_lines = _table_lines(rows)
+    return "\n".join(takewhile(lambda line: line not in table_lines, _text(pages).splitlines()))
 
 
 def _text(pages: list[Page]) -> str:

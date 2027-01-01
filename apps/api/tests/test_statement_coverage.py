@@ -21,5 +21,8 @@ def test_the_summary_counts_refused_statements_as_rows_not_read() -> None:
         "refused": 1,
         "rows": 18,
         "exact_rows": 10,
+        "rows_lost": 0,
+        "rows_held": 0,
         "wrong_rows_not_flagged": 0,
+        "asked_for_currency": 0,
     }

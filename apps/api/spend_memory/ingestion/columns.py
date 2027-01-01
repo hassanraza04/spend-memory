@@ -18,6 +18,8 @@ NUMERIC = (DEBIT, CREDIT, AMOUNT, BALANCE)
 # "Payments" means money out on an account and money in on a card, so its meaning
 # is settled by the columns beside it.
 PAYMENTS = "payments"
+# A card prints the foreign amount beside the one it billed, and only the second counts.
+BILLED, ORIGINAL_CURRENCY = "billed", "original_currency"
 UNKNOWN = "unknown"
 
 # Spellings are reduced to one form first, so each name is listed once.
@@ -65,8 +67,11 @@ _NAMES = {
         credit transaction|inflow|deposited|additions|amount in|in|received|
         money received""",
     PAYMENTS: "payments|payment|payment amount",
-    AMOUNT: """amount|transaction amount|net amount|billing amount|billed amount|
-        amount in account currency|settlement amount|local amount|gross amount|total amount""",
+    AMOUNT: "amount|transaction amount|net amount|gross amount|total amount",
+    BILLED: """billing amount|billed amount|amount billed|amount in account currency|
+        account currency amount|settlement amount|settled amount|local amount|
+        local currency amount""",
+    ORIGINAL_CURRENCY: "transaction currency",
     BALANCE: """balance|running balance|closing balance|available balance|account balance|
         ledger balance|balance amount|balance after|balance after transaction|
         outstanding balance|current balance|book balance|new balance|end balance""",
@@ -132,6 +137,17 @@ def column_role(text: str, *, is_whole_cell: bool = False) -> str | None:
     return role
 
 
-def settle_payments(roles: list[str]) -> list[str]:
-    meaning = CREDIT if DEBIT in roles else DEBIT
-    return [meaning if role == PAYMENTS else role for role in roles]
+def is_split_name(left: str, right: str) -> bool:
+    return normalize_name(left) in {"paid", "money"} and normalize_name(right) in {"in", "out"}
+
+
+def settle_roles(roles: list[str]) -> list[str]:
+    """Settle the names whose meaning depends on the columns beside them."""
+    meanings = {
+        PAYMENTS: CREDIT if DEBIT in roles else DEBIT,
+        BILLED: AMOUNT,
+        ORIGINAL_CURRENCY: CURRENCY,
+    }
+    if BILLED in roles and AMOUNT in roles:
+        meanings |= {AMOUNT: IGNORED, CURRENCY: IGNORED, ORIGINAL_CURRENCY: IGNORED}
+    return [meanings.get(role, role) for role in roles]
