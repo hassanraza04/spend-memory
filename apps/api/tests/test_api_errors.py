@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pytest
 from app.main import create_app
 from fastapi import Query
 from fastapi.testclient import TestClient
@@ -192,3 +193,56 @@ def test_local_api_allows_an_explicit_temporary_local_web_origin(tmp_path: Path)
 
     assert response.status_code == 200
     assert response.json() == {"status": "changed"}
+
+
+@pytest.mark.parametrize(
+    "headers",
+    (
+        {"Host": "attacker.example:8000"},
+        {"Host": "127.0.0.1.attacker.example"},
+        {"Host": "localhost@attacker.example"},
+        {"Host": ""},
+        {"Host": "[::1"},
+        {"Host": "127.0.0.1:8000", "X-Forwarded-Host": "attacker.example:3000"},
+    ),
+)
+def test_local_api_rejects_requests_for_other_hosts(
+    tmp_path: Path, headers: dict[str, str]
+) -> None:
+    client = TestClient(create_app(tmp_path / "spend-memory.duckdb", tmp_path / "data"))
+
+    response = client.get("/api/v1/health", headers=headers)
+
+    assert response.status_code == 403
+    assert response.json() == {
+        "error": {
+            "code": "untrusted_host",
+            "message": "This local request is not allowed.",
+            "details": [],
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    "headers",
+    (
+        {"Host": "127.0.0.1:8000"},
+        {"Host": "localhost"},
+        {"Host": "[::1]:8000"},
+        {"Host": "127.0.0.1:8000", "X-Forwarded-Host": "localhost:3000"},
+    ),
+)
+def test_local_api_accepts_loopback_hosts(tmp_path: Path, headers: dict[str, str]) -> None:
+    client = TestClient(create_app(tmp_path / "spend-memory.duckdb", tmp_path / "data"))
+
+    assert client.get("/api/v1/health", headers=headers).status_code == 200
+
+
+def test_local_api_accepts_a_configured_container_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SPEND_MEMORY_ALLOWED_HOST", "api")
+    client = TestClient(create_app(tmp_path / "spend-memory.duckdb", tmp_path / "data"))
+
+    assert client.get("/api/v1/health", headers={"Host": "api:8000"}).status_code == 200
+    assert client.get("/api/v1/health", headers={"Host": "other:8000"}).status_code == 403

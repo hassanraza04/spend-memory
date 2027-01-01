@@ -15,6 +15,8 @@ The application does not include authentication, cloud storage, bank connections
 
 The API and web application bind to `127.0.0.1` in Docker Compose. The web application proxies only to an allowlisted local API origin. The API has no permissive CORS policy. Browser-originated `POST`, `PATCH`, and `DELETE` requests must come from the local web application at `http://127.0.0.1:3000` or `http://localhost:3000`.
 
+The API answers only requests addressed to `127.0.0.1`, `localhost`, or `::1`, including requests forwarded by the web application. This stops a website from reaching local data by pointing its own domain at this device. Docker Compose also allows the internal hostname `api` through `SPEND_MEMORY_ALLOWED_HOST`.
+
 Terminal tools may call the local API without an `Origin` header. This is intentional for local development and does not make the API remotely reachable. A process already running on the same device is outside the browser-origin boundary and must be trusted as part of the local operating-system account.
 
 ## Imports and logs
