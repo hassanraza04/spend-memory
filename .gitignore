@@ -8,7 +8,10 @@ apps/web/test-results/
 .next/
 node_modules/
 coverage/
-apps/api/data/
+data/
+*.duckdb
+*.duckdb.wal
+.*.duckdb.write.lock
 .superpowers/
 .worktrees/
 analytics/.user.yml
