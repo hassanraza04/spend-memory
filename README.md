@@ -60,7 +60,8 @@ personal statement.
 ## What it does
 
 - Imports supported local CSV and PDF statements through isolated parser workers.
-- Preserves raw source rows, then exposes only reconciled transactions for totals and analysis.
+- Preserves raw source rows, then uses only verified transactions for totals and analysis.
+- Lists transactions that fail a check with the reason, and lets a person accept or dismiss them.
 - Resolves merchant aliases, finds recurring payments, and surfaces possible duplicates or unusual spend for review.
 - Searches descriptions and structured fields, including accounts, categories, counterparties, date ranges, amounts, currencies, and review state.
 - Lets a person group trusted transactions under a private local counterparty label and see sent, received, and net flow by currency.

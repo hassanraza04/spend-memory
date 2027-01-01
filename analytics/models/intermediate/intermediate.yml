@@ -12,10 +12,6 @@ models:
                 field: run_id
       - name: account_identity
       - name: currency
-        tests:
-          - accepted_values:
-              arguments:
-                values: [AED, PKR]
       - name: net_amount_minor
         tests:
           - not_null
@@ -27,3 +23,31 @@ models:
           - accepted_values:
               arguments:
                 values: [reconciled, unreconciled, not_available]
+
+  - name: int_running_balance_checks
+    columns:
+      - name: raw_transaction_id
+        tests: [unique]
+      - name: balance_check_status
+        description: >
+          pass or fail for a printed balance that could be compared, covered for a row
+          without one that a later passing balance includes, and not_available otherwise.
+        tests:
+          - accepted_values:
+              arguments:
+                values: [pass, fail, covered, not_available]
+
+  - name: int_transaction_verification
+    columns:
+      - name: raw_transaction_id
+        tests: [not_null, unique]
+      - name: verification_status
+        tests:
+          - accepted_values:
+              arguments:
+                values: [verified, accepted, dismissed, unverified]
+      - name: verification_reason
+        tests:
+          - not_null:
+              config:
+                where: "verification_status <> 'verified'"

@@ -11,6 +11,7 @@ const sections: readonly [WorkspaceView, string][] = [
   ["all-activity", "All activity"],
   ["people-places", "People & places"],
   ["compare", "Compare"],
+  ["needs-review", "Needs review"],
   ["data", "Data"],
 ];
 
@@ -40,7 +41,7 @@ function demoIsActive() {
   }
 }
 
-export function AppShell({ children, onNavigate }: Readonly<{ children: ReactNode; onNavigate?: (view: WorkspaceView) => void }>) {
+export function AppShell({ children, heldCount = 0, onNavigate }: Readonly<{ children: ReactNode; heldCount?: number; onNavigate?: (view: WorkspaceView) => void }>) {
   const params = new URLSearchParams(useSyncExternalStore(subscribeToNothing, browserSearch, serverSearch));
   const activeView = workspaceViewFrom(params);
 
@@ -54,9 +55,9 @@ export function AppShell({ children, onNavigate }: Readonly<{ children: ReactNod
         <ThemeToggle />
       </header>
       <nav className="section-strip" aria-label="Workspace sections">
-        {sections.map(([view, label]) => (
+        {sections.filter(([view]) => view !== "needs-review" || heldCount > 0 || activeView === view).map(([view, label]) => (
           <a key={view} href={toWorkspaceHref({}, view)} aria-current={activeView === view ? "page" : undefined} onClick={(event) => navigateWithinWorkspace(event, view, onNavigate)}>
-            {label}
+            {view === "needs-review" && heldCount > 0 ? `${label} (${heldCount})` : label}
           </a>
         ))}
       </nav>

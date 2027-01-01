@@ -7,10 +7,13 @@ flowchart TD
   file["Untrusted local statement"] --> ingress["IngestionService"]
   ingress --> parser["Spawned parser or OCR worker"]
   parser --> storage["Source document + raw transaction rows"]
-  storage --> refresh["dbt build"]
-  refresh --> trusted["analytics.mart_transactions"]
+  storage --> checks["Verification views, built by dbt"]
+  checks --> trusted["analytics.mart_transactions"]
+  checks --> held["analytics.mart_unverified_transactions"]
+  held --> decision["Accept or dismiss"]
+  decision --> checks
   trusted --> enrichment["Local annotations and review candidates"]
-  enrichment --> refresh
+  held --> api
   trusted --> api["Versioned local API"]
   api --> ui["Next.js interface"]
 ```
@@ -23,7 +26,13 @@ An exact retry is idempotent through the document SHA-256 and parser identity. A
 
 ## Trusted-data boundary
 
-dbt derives canonical amounts, directions, reconciliation controls, and analytics marts. Product totals, search, lenses, comparisons, and charts read `analytics.mart_transactions`, never an unreconciled raw import. A failed refresh does not expose partial trusted data.
+dbt derives canonical amounts, directions, reconciliation controls, and analytics marts. Product totals, search, lenses, comparisons, and charts read `analytics.mart_transactions`, never an unreconciled raw import.
+
+Each printed balance is compared with the previous one plus every amount in between, so rows without their own balance are covered by the next one. A row that no later balance covers is held. The amount in the first row cannot be checked, because statements rarely give the importer an opening balance; that row is trusted when the rest of the statement agrees.
+
+One failed balance check holds every row of that statement. Held rows are listed in `analytics.mart_unverified_transactions` with a reason and stay out of every total. Accepting a row moves it into the trusted mart. Rows without a readable date, description, currency, or amount cannot be accepted, only dismissed. Every decision stays listed under Needs review, where it can be moved back.
+
+The models are views, so imports and decisions appear without a dbt run. dbt runs when the analytics sources change or the workspace is new, normally in the background at startup.
 
 ## Enrichment boundary
 
@@ -33,7 +42,7 @@ Recurring candidates use immutable generations. Membership is validated before a
 
 ## API and interface boundary
 
-The API is versioned under `/api/v1`, binds to `127.0.0.1`, uses strict request and response contracts, and returns safe error envelopes. An in-process request lock and a filesystem lock serialize DuckDB access across local work. Browser-originated mutations must come from the local web app.
+The API is versioned under `/api/v1`, binds to `127.0.0.1`, uses strict request and response contracts, and returns safe error envelopes. Reads run beside imports. Writes take turns, and only a dbt build or a data deletion needs the database to itself. A filesystem lock keeps other local processes out. Browser-originated mutations must come from the local web app.
 
 The web app keeps route state in the URL and only harmless preferences in browser storage. It displays formatted money but performs no monetary arithmetic. Every aggregate links back to included transactions and their source location.
 

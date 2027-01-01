@@ -8,6 +8,7 @@ select
   run.parser_version,
   raw.source_ordinal,
   raw.date_text,
+  raw.normalized_date_text,
   raw.description_text,
   raw.amount_text,
   raw.normalized_amount_text,

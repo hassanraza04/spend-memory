@@ -16,6 +16,7 @@ _COLUMNS = (
     "description",
     "transaction_type",
 )
+_MAX_HEADER_BYTES = 1024
 _TRANSACTION_ID = re.compile(r"SYN-\d{5}\Z")
 _AMOUNT = re.compile(r"-?(?:0|[1-9]\d*)\Z")
 
@@ -26,7 +27,11 @@ class CanonicalCsvParser:
     capabilities = ParserCapabilities(True, False, False, True, True)
 
     def can_parse(self, document: bytes, filename: str) -> float:
-        return 0.9 if filename.lower().endswith(".csv") else 0.0
+        if not filename.lower().endswith(".csv"):
+            return 0.0
+        first_line = document[:_MAX_HEADER_BYTES].decode("utf-8-sig", "replace").splitlines()[:1]
+        header = next(csv.reader(first_line), [])
+        return 0.9 if tuple(header) == _COLUMNS else 0.0
 
     def parse(self, document: bytes) -> list[ParsedRawTransaction]:
         try:

@@ -1,4 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FirstRun } from "./first-run";
@@ -101,6 +103,53 @@ describe("FirstRun", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Import selected statement" }));
 
     expect(await screen.findByText("We could not import that statement. Try another supported file.")).toBeTruthy();
+  });
+
+  it("shows why a statement could not be read", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { code: "no_transaction_table", message: "We could not find a transaction table." } }), { status: 422 })));
+    render(<FirstRun />);
+
+    fireEvent.change(screen.getByLabelText("Choose a CSV or PDF"), {
+      target: { files: [new File(["letter"], "letter.pdf", { type: "application/pdf" })] },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Import selected statement" }));
+
+    expect(await screen.findByText("We could not find a transaction table.")).toBeTruthy();
+  });
+
+  it("asks for the currency when the statement does not name one", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: "currency_not_found", message: "Choose it to continue." } }), { status: 422 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ document_id: "11111111-1111-1111-1111-111111111111", run_id: "22222222-2222-2222-2222-222222222222", transaction_count: 1, was_already_imported: false }), { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<FirstRun />);
+
+    fireEvent.change(screen.getByLabelText("Choose a CSV or PDF"), {
+      target: { files: [new File(["date,amount"], "statement.csv", { type: "text/csv" })] },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Import selected statement" }));
+    fireEvent.change(await screen.findByLabelText("Statement currency"), { target: { value: "GBP" } });
+    fireEvent.click(screen.getByRole("button", { name: "Use this currency" }));
+
+    expect(await screen.findByText("Your record is ready to review.")).toBeTruthy();
+    expect((fetchMock.mock.calls[1][1].body as FormData).get("currency")).toBe("GBP");
+  });
+
+  it("offers every currency the importer accepts", async () => {
+    const source = readFileSync("../api/spend_memory/ingestion/values.py", "utf8");
+    const definitions = source.slice(source.indexOf("_ZERO_DECIMAL ="), source.indexOf("CURRENCIES ="));
+    const accepted = [...definitions.matchAll(/"([A-Z]{3})"/g)].map((match) => match[1]).sort();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { code: "currency_not_found", message: "Choose it to continue." } }), { status: 422 })));
+    render(<FirstRun />);
+
+    fireEvent.change(screen.getByLabelText("Choose a CSV or PDF"), {
+      target: { files: [new File(["date,amount"], "statement.csv", { type: "text/csv" })] },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Import selected statement" }));
+
+    const choices = within(await screen.findByLabelText("Statement currency")).getAllByRole("option").slice(1);
+    expect(accepted.length).toBeGreaterThan(25);
+    expect(choices.map((choice) => choice.textContent)).toEqual(accepted);
   });
 
   it("asks for a locked PDF password and clears it after the local import", async () => {

@@ -31,6 +31,7 @@ class ParsedRawTransaction:
     raw_balance_text: str | None = None
     extraction_confidence: float = 1.0
     normalized_amount_text: str | None = None
+    normalized_date_text: str | None = None
 
 
 class StatementParser(Protocol):

@@ -465,4 +465,48 @@ describe("home page", () => {
 
     expect(await screen.findByRole("button", { name: "Import a statement" })).toBeTruthy();
   });
+
+  it("opens the record and points to held entries when nothing is trusted yet", async () => {
+    window.history.replaceState({}, "", "/?view=all-activity");
+    vi.stubGlobal("fetch", vi.fn((url) => Promise.resolve(new Response(JSON.stringify(
+      String(url).includes("/unverified-statements")
+        ? { statements: [{ import_run_id: "run-1", document: "single.pdf", transaction_count: 1, acceptable_count: 1, reasons: [{ reason: "single_transaction", transaction_count: 1 }] }] }
+        : String(url).includes("/lens") ? { lens: [], trend: [] } : { items: [], total: 0, limit: 50, offset: 0 },
+    ), { status: 200 }))));
+
+    render(<Page />);
+
+    expect(await screen.findByText(/1 entry is unverified and not in your totals/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("link", { name: "Review it" }));
+
+    expect(await screen.findByRole("heading", { name: "Needs review" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "single.pdf" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Needs review (1)" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("keeps the record open when every held entry has been dismissed", async () => {
+    window.history.replaceState({}, "", "/?view=needs-review");
+    vi.stubGlobal("fetch", vi.fn((url) => Promise.resolve(new Response(JSON.stringify(
+      String(url).includes("/unverified-statements")
+        ? { has_imports: true, statements: [], reviewed: [{ import_run_id: "run-1", document: "single.pdf", accepted_count: 0, dismissed_count: 1 }] }
+        : String(url).includes("/lens") ? { lens: [], trend: [] } : { items: [], total: 0, limit: 50, offset: 0 },
+    ), { status: 200 }))));
+
+    render(<Page />);
+
+    expect(await screen.findByRole("heading", { name: "Already reviewed" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Move 1 entry from single.pdf back to review" })).toBeTruthy();
+  });
+
+  it("warns that totals may be incomplete when held entries cannot be loaded", async () => {
+    window.history.replaceState({}, "", "/?view=all-activity");
+    vi.stubGlobal("fetch", vi.fn((url) => Promise.resolve(String(url).includes("/unverified-statements")
+      ? new Response("{}", { status: 500 })
+      : new Response(JSON.stringify(String(url).includes("/lens") ? { lens: [], trend: [] } : { items: [], total: 0, limit: 50, offset: 0 }), { status: 200 }))));
+
+    render(<Page />);
+
+    expect(await screen.findByText(/could not be loaded, so your totals may be missing some/)).toBeTruthy();
+  });
+
 });

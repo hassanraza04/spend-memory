@@ -37,6 +37,7 @@ class SearchRow:
     extraction_confidence: float = 0.0
     counterparty_label: str | None = None
     merchant_id: UUID | None = None
+    verification: str = "verified"
 
 
 def parse_search_query(query: str) -> SearchQuery:

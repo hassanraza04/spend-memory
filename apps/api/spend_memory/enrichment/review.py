@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import date
+from itertools import combinations
 from uuid import UUID
 
 from spend_memory.enrichment.models import (
@@ -16,9 +17,12 @@ def find_duplicate_candidates(
     transactions: list[TrustedTransaction],
     matches_by_transaction_id: dict[UUID, MerchantMatch],
 ) -> list[DuplicateCandidate]:
+    same_amount: dict[int, list[TrustedTransaction]] = defaultdict(list)
+    for transaction in transactions:
+        same_amount[abs(transaction.amount_minor)].append(transaction)
     candidates: list[DuplicateCandidate] = []
-    for index, first in enumerate(transactions):
-        for second in transactions[index + 1 :]:
+    for group in same_amount.values():
+        for first, second in combinations(group, 2):
             if not _is_duplicate_pair(first, second, matches_by_transaction_id):
                 continue
             merchant_key = _duplicate_identity(first, second, matches_by_transaction_id)

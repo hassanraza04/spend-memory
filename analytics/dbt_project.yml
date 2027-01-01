@@ -9,4 +9,5 @@ test-paths: ["tests"]
 models:
   spend_memory_analytics:
     +schema: analytics
-    +materialized: table
+    # Views always reflect the latest import, so importing never rebuilds them.
+    +materialized: view
