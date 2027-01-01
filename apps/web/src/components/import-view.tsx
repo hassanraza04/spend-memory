@@ -22,17 +22,6 @@ export function ImportView({ onImported, onCleared }: Readonly<{ onImported?: ()
     return () => { current = false; };
   }, [attempt]);
 
-  async function clearDemo() {
-    // Clearing removes everything, so check again in case another tab imported a statement.
-    const { isDemo } = await api.getWorkspaceContext();
-    if (isDemo) {
-      await api.deleteLocalData();
-      onCleared?.();
-    }
-    markDemoWorkspace(false);
-    setRecord("own");
-  }
-
   return (
     <section className="record-view" aria-labelledby="import-title">
       <p className="eyebrow">Your private record</p>
@@ -42,7 +31,7 @@ export function ImportView({ onImported, onCleared }: Readonly<{ onImported?: ()
         {record === "unknown" ? <>
           <p role="status">Your local record could not be checked.</p>
           <button className="button secondary" type="button" onClick={() => { setRecord("checking"); setAttempt((value) => value + 1); }}>Try again</button>
-        </> : <StatementImport ready={record === "own"} demoIsActive={record === "demo"} onClearDemo={clearDemo} onImported={onImported} />}
+        </> : <StatementImport ready={record === "own"} demoIsActive={record === "demo"} onDemoChange={(isDemo) => setRecord(isDemo ? "demo" : "own")} onCleared={onCleared} onRecordChanged={onImported} />}
       </div>
     </section>
   );

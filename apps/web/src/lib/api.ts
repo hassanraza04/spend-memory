@@ -137,6 +137,10 @@ export class ApiClient {
     return this.request<LocalDataResult>("/demo/reset", { method: "POST" });
   }
 
+  async clearDemo(): Promise<LocalDataResult> {
+    return this.request<LocalDataResult>("/demo", { method: "DELETE" });
+  }
+
   async deleteLocalData(): Promise<LocalDataResult> {
     return this.request<LocalDataResult>("/local-data", {
       method: "DELETE",

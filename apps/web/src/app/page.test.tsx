@@ -533,7 +533,7 @@ describe("home page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Import selected statement" }));
 
     expect(await screen.findByRole("link", { name: "Needs review (2)" })).toBeTruthy();
-    expect(screen.getByText("2 entries read from march.csv. Your record is ready to review.")).toBeTruthy();
+    expect(await screen.findByText(/2 entries read from march.csv. 2 need review/)).toBeTruthy();
     fireEvent.click(screen.getByRole("link", { name: "This month" }));
     await waitFor(() => expect(window.location.search).toContain("this-month_after=2026-03-01"));
   });

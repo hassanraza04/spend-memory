@@ -1,11 +1,13 @@
 "use client";
+/* eslint-disable no-unused-vars -- the base ESLint preset does not understand TypeScript callback parameter names. */
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ApiClient, ApiClientError } from "../lib/api";
+import { markDemoWorkspace } from "../lib/demo-workspace";
 import { ParserDebug, parserDebugFor } from "./parser-debug";
 
-type ImportState = "empty" | "loading" | "unsupported" | "password-required" | "invalid-password" | "currency-required" | "partial" | "failed" | "ready" | "clearing-demo" | "clear-failed";
+type ImportState = "empty" | "loading" | "unsupported" | "password-required" | "invalid-password" | "currency-required" | "partial" | "failed" | "ready" | "clearing-demo" | "clear-failed" | "kept";
 
 const api = new ApiClient();
 // The same currencies as CURRENCIES in the API. A test compares the two.
@@ -16,8 +18,16 @@ function supported(file: File): boolean {
   return /\.(csv|pdf)$/i.test(file.name) || ["text/csv", "application/pdf"].includes(file.type);
 }
 
-export function StatementImport({ ready = true, demoIsActive, onClearDemo, onImported }: Readonly<{ ready?: boolean; demoIsActive: boolean; onClearDemo: () => Promise<void>; onImported?: () => void }>) {
+async function reviewNote(runId: string): Promise<string> {
+  const held = await api.getHeldRecord().catch(() => null);
+  if (!held) return "";
+  const waiting = held.statements.find((statement) => statement.import_run_id === runId)?.transaction_count ?? 0;
+  return waiting ? `${waiting} ${waiting === 1 ? "needs" : "need"} review before ${waiting === 1 ? "it counts" : "they count"} in your totals.` : "Your record is ready to review.";
+}
+
+export function StatementImport({ ready = true, demoIsActive, onDemoChange, onCleared, onRecordChanged }: Readonly<{ ready?: boolean; demoIsActive: boolean; onDemoChange: (isDemo: boolean) => void; onCleared?: () => void; onRecordChanged?: () => void }>) {
   const input = useRef<HTMLInputElement>(null);
+  const status = useRef<HTMLParagraphElement>(null);
   const [importState, setImportState] = useState<ImportState>("empty");
   const [selectedFile, setSelectedFile] = useState<File>();
   const [password, setPassword] = useState("");
@@ -26,6 +36,15 @@ export function StatementImport({ ready = true, demoIsActive, onClearDemo, onImp
   const [result, setResult] = useState("");
   const [debugRows, setDebugRows] = useState<{ description: string; sourceRow: number }[]>([]);
   const loading = importState === "loading";
+  const saved = !selectedFile && (importState === "ready" || importState === "failed");
+
+  // The button that had focus is gone once the statement is saved.
+  useEffect(() => { if (saved) status.current?.focus(); }, [saved]);
+
+  function setDemo(isDemo: boolean) {
+    markDemoWorkspace(isDemo);
+    onDemoChange(isDemo);
+  }
 
   async function importFile(file: File, secret?: string, chosenCurrency?: string) {
     setImportState("loading");
@@ -36,12 +55,12 @@ export function StatementImport({ ready = true, demoIsActive, onClearDemo, onImp
         setImportState("partial");
         return;
       }
-      setSelectedFile(undefined);
+      onRecordChanged?.();
       setResult(imported.was_already_imported
         ? `${file.name} is already in your record.`
-        : `${imported.transaction_count} ${imported.transaction_count === 1 ? "entry" : "entries"} read from ${file.name}. Your record is ready to review.`);
+        : `${imported.transaction_count} ${imported.transaction_count === 1 ? "entry" : "entries"} read from ${file.name}. ${await reviewNote(imported.run_id)}`.trim());
+      setSelectedFile(undefined);
       setImportState("ready");
-      onImported?.();
     } catch (error) {
       if (error instanceof ApiClientError && error.code === "currency_not_found") {
         // Keep the password, because the same file is about to be sent again.
@@ -49,6 +68,16 @@ export function StatementImport({ ready = true, demoIsActive, onClearDemo, onImp
         return;
       }
       setPassword("");
+      if (error instanceof ApiClientError && error.code === "demo_workspace") {
+        setImportState("empty");
+        setDemo(true);
+        onRecordChanged?.();
+        return;
+      }
+      if (error instanceof ApiClientError && error.code === "local_refresh_failed") {
+        setSelectedFile(undefined);
+        onRecordChanged?.();
+      }
       if (error instanceof ApiClientError && error.code === "password_required") {
         setImportState("password-required");
         return;
@@ -64,6 +93,7 @@ export function StatementImport({ ready = true, demoIsActive, onClearDemo, onImp
 
   async function chooseFile(file: File) {
     if (!supported(file)) {
+      setSelectedFile(undefined);
       setImportState("unsupported");
       return;
     }
@@ -77,9 +107,17 @@ export function StatementImport({ ready = true, demoIsActive, onClearDemo, onImp
   async function clearDemo() {
     setImportState("clearing-demo");
     try {
-      await onClearDemo();
+      await api.clearDemo();
       setImportState("empty");
-    } catch {
+      setDemo(false);
+      onCleared?.();
+    } catch (error) {
+      if (error instanceof ApiClientError && error.code === "non_demo_imports_present") {
+        setImportState("kept");
+        setDemo(false);
+        onRecordChanged?.();
+        return;
+      }
       setImportState("clear-failed");
     }
   }
@@ -129,7 +167,7 @@ export function StatementImport({ ready = true, demoIsActive, onClearDemo, onImp
           </>}
         </>
       )}
-      <p className="import-status" aria-live="polite">
+      <p ref={status} className="import-status" aria-live="polite" tabIndex={-1}>
         {loading && "Checking file, reading statement, and reconciling import."}
         {importState === "unsupported" && "Choose a CSV or PDF statement."}
         {importState === "password-required" && "This PDF is password-protected. Enter its password to continue."}
@@ -140,6 +178,7 @@ export function StatementImport({ ready = true, demoIsActive, onClearDemo, onImp
         {importState === "ready" && result}
         {importState === "empty" && demoIsActive && "Synthetic demo data is ready. Clear it before importing personal data."}
         {importState === "clearing-demo" && "Clearing synthetic demo data."}
+        {importState === "kept" && "This record holds your own statements, so nothing was deleted."}
         {importState === "clear-failed" && "We could not clear demo data. Your personal data was not changed."}
       </p>
     </>

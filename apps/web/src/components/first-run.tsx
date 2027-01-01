@@ -28,12 +28,6 @@ export function FirstRun({ onReady, onDemoReady, ready = true }: Readonly<{ onRe
     }
   }
 
-  async function clearDemo() {
-    await api.deleteLocalData();
-    markDemoWorkspace(false);
-    setDemoState("none");
-  }
-
   return (
     <section className="first-run" aria-labelledby="monthly-question">
       <p className="eyebrow">Your private record</p>
@@ -45,7 +39,7 @@ export function FirstRun({ onReady, onDemoReady, ready = true }: Readonly<{ onRe
           <p className="choice-number">01</p>
           <h2>Bring in a statement</h2>
           <p>Your statements stay on this device.</p>
-          <StatementImport ready={ready} demoIsActive={demoState === "active"} onClearDemo={clearDemo} onImported={onReady} />
+          <StatementImport ready={ready} demoIsActive={demoState === "active"} onDemoChange={(isDemo) => setDemoState(isDemo ? "active" : "none")} onRecordChanged={onReady} />
         </article>
         <article className="start-choice">
           <p className="choice-number">02</p>

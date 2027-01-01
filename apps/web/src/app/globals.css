@@ -336,6 +336,10 @@ td span { max-width: 250px; overflow: hidden; color: var(--muted); font-size: 0.
   .comparison-totals div:last-child { border-bottom: 0; }
 }
 
+@media (max-width: 360px) {
+  .masthead { gap: 0.5rem; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
 }
