@@ -8,7 +8,8 @@ import { ParserDebug, parserDebugFor } from "./parser-debug";
 type ImportState = "empty" | "loading" | "unsupported" | "password-required" | "invalid-password" | "currency-required" | "partial" | "failed" | "ready" | "demo-loading" | "demo-ready" | "demo-blocked" | "demo-failed" | "clearing-demo" | "clear-failed";
 
 const api = new ApiClient();
-const currencies = ["AED", "AUD", "BDT", "BHD", "CAD", "CHF", "EGP", "EUR", "GBP", "HKD", "INR", "JOD", "JPY", "KWD", "LKR", "MYR", "NZD", "OMR", "PKR", "QAR", "SAR", "SGD", "TRY", "USD", "ZAR"];
+// The same currencies as CURRENCIES in the API. A test compares the two.
+const currencies = ["AED", "AUD", "BDT", "BHD", "BRL", "CAD", "CHF", "CLP", "CNY", "CZK", "DKK", "EGP", "EUR", "GBP", "HKD", "HUF", "IDR", "ILS", "INR", "ISK", "JOD", "JPY", "KES", "KRW", "KWD", "LKR", "MAD", "MXN", "MYR", "NGN", "NOK", "NPR", "NZD", "OMR", "PHP", "PKR", "PLN", "QAR", "RON", "SAR", "SEK", "SGD", "THB", "TND", "TRY", "TWD", "UGX", "USD", "VND", "XAF", "XOF", "ZAR"];
 const defaultFailure = "We could not import that statement. Try another supported file.";
 const demoWorkspaceKey = "spend-memory-demo-workspace";
 
