@@ -15,6 +15,8 @@ _PRINT = 0.75
 
 
 def clean(pixels: np.ndarray) -> np.ndarray:
+    if min(pixels.shape) < 64:
+        return pixels  # Too small to hold a line of print.
     return _without_rules(_without_bands(on_white_paper(pixels)))
 
 

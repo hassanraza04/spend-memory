@@ -282,7 +282,7 @@ def _read_scanned_pages_in_worker(
                 best[index] = (turn, words)
 
     with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
-        for batch in _batches(page_indexes, 8):
+        for batch in _batches(page_indexes, 4):
             renders.clear()
             read(levelled([(index, 0) for index in batch]))
             for index in batch:
