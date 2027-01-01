@@ -67,10 +67,10 @@ How to read the columns:
 ## Limits
 
 - The layouts come from the same generator that was used while building the reader. It draws tidy tables, so a real bank can still print something it has never met.
-- A running balance is the strongest check. Without one, every date and amount on a scan is read up to four times and held when the readings disagree. A digit that is misread the same way each time still cannot be noticed.
+- A running balance is the strongest check. Without one, every date and amount on a scan is read up to four times, and held unless enough readings agree. A digit that is misread the same way each time still cannot be noticed.
 - Scans of Arabic column names are not read, because only English OCR is installed. Such a scan needs a running balance, which shows what each column is.
 - A scan of 40 dense pages took about two minutes on four cores, and OCR stops after two and a half. A slower computer may refuse a scan that long.
-- The currency in the last table was supplied after the importer asked for it, as the import screen does.
+- For accounts that do not name their currency, it was supplied after the importer asked for it, as the import screen does.
 - The generator cannot draw amounts or columns in a second currency, adverts that name another currency, summary lines such as a credit limit below the rows, or a stray date as the only clue to the year. Those have tests, but these figures say nothing about them. Nor do they cover bank CSV exports.
 - Screenshots and lists from banking apps that have no table are not supported. They are refused with a reason.
 
