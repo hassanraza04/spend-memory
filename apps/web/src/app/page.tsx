@@ -15,7 +15,8 @@ import { ReviewView } from "../components/review-view";
 import { SourcePanel } from "../components/source-panel";
 import { SelectionActionBar } from "../components/selection-action-bar";
 import { TransactionLedger } from "../components/transaction-ledger";
-import { ApiClient, ApiClientError, localErrorMessage, type Balances, type Category, type MonthlyInsights, type Page as ApiPage, type PeoplePlace, type PeriodExplanation, type RecurringCandidate, type ReviewCandidate, type Transaction, type WorkspaceContext, type WorkspaceLens } from "../lib/api";
+import { VerificationNotice, VerificationView } from "../components/verification-view";
+import { ApiClient, ApiClientError, localErrorMessage, type Balances, type Category, type HeldStatement, type MonthlyInsights, type Page as ApiPage, type PeoplePlace, type PeriodExplanation, type RecurringCandidate, type ReviewCandidate, type Transaction, type WorkspaceContext, type WorkspaceLens } from "../lib/api";
 import { mergeWorkspaceState, toWorkspaceHref, workspaceStateFrom, workspaceViewFrom, type WorkspaceState, type WorkspaceView } from "../lib/url-state";
 
 const api = new ApiClient();
@@ -79,6 +80,7 @@ export default function Page() {
   const [recurringError, setRecurringError] = useState<string>();
   const [reviewError, setReviewError] = useState<string>();
   const [hasWorkspace, setHasWorkspace] = useState<boolean | null>(null);
+  const [heldStatements, setHeldStatements] = useState<HeldStatement[]>([]);
   const [selected, setSelected] = useState<Transaction | null>(null);
   const [activitySelection, setActivitySelection] = useState<string[]>([]);
   const [groupingSelection, setGroupingSelection] = useState(false);
@@ -150,10 +152,11 @@ export default function Page() {
     let current = true;
     const scope = apiScope(state);
     const workspace = api.listTransactions({ limit: "1" });
+    const held = api.listUnverifiedStatements().catch(() => []);
     const load = state.query
-      ? Promise.all([api.searchTransactions({ ...scope, query: state.query }), workspace]).then(([result, all]) => ({ page: { items: result.items, total: result.total, limit: result.limit, offset: result.offset }, lens: { lens: result.lens, trend: [] }, hasWorkspace: all.total > 0 }))
-      : Promise.all([api.listTransactions(scope), api.getLens(scope), workspace]).then(([page, nextLens, all]) => ({ page, lens: nextLens, hasWorkspace: all.total > 0 }));
-    void load.then((result) => { if (current && loadId === activityLoad.current) { setTransactions(result.page); setLens(result.lens); setHasWorkspace(result.hasWorkspace); } }).catch(() => { if (current && loadId === activityLoad.current) { setTransactions(null); setLens(null); setHasWorkspace(false); } });
+      ? Promise.all([api.searchTransactions({ ...scope, query: state.query }), workspace, held]).then(([result, all, statements]) => ({ page: { items: result.items, total: result.total, limit: result.limit, offset: result.offset }, lens: { lens: result.lens, trend: [] }, statements, hasWorkspace: all.total > 0 || statements.length > 0 }))
+      : Promise.all([api.listTransactions(scope), api.getLens(scope), workspace, held]).then(([page, nextLens, all, statements]) => ({ page, lens: nextLens, statements, hasWorkspace: all.total > 0 || statements.length > 0 }));
+    void load.then((result) => { if (current && loadId === activityLoad.current) { setTransactions(result.page); setLens(result.lens); setHeldStatements(result.statements); setHasWorkspace(result.hasWorkspace); } }).catch(() => { if (current && loadId === activityLoad.current) { setTransactions(null); setLens(null); setHeldStatements([]); setHasWorkspace(false); } });
     return () => { current = false; };
   }, [activityRevision, contextReady, state]);
 
@@ -289,6 +292,7 @@ export default function Page() {
     }
     activityLoad.current += 1;
     setContextReady(false);
+    setHeldStatements([]);
     setHasWorkspace(false);
   }
 
@@ -298,10 +302,12 @@ export default function Page() {
   const currentComparisonKey = JSON.stringify(currentComparisonScope);
   const currentComparisonError = comparisonError?.key === currentComparisonKey ? comparisonError : undefined;
   const scope = scopeHeading(state);
+  const heldCount = heldStatements.reduce((total, statement) => total + statement.transaction_count, 0);
   const comparisonView = <ComparisonView accounts={workspaceContext?.accounts ?? []} account={state.account} currency={state.currency} after={state.after} scope={scope} hasWorkspace={hasWorkspace === true} hasPreviousPeriod={Object.keys(currentComparisonScope).length > 0 && !currentComparisonError?.missingPrevious} comparison={comparison?.key === currentComparisonKey ? comparison.value : undefined} loadError={currentComparisonError?.message} onScopeChange={changeScope} />;
   return (
-    <AppShell onNavigate={navigateToView}>
+    <AppShell heldCount={heldCount} onNavigate={navigateToView}>
       {view === "data" && hasWorkspace !== false ? <DataView scope={apiScope(state)} onDeleted={leaveDemoWorkspace} /> : view === "compare" && hasWorkspace === false ? comparisonView : hasWorkspace === null ? <section className="record-view" aria-busy="true"><p className="eyebrow">Loading local record</p><h1>Opening your activity</h1></section> : !hasRecord ? <FirstRun ready onReady={refreshWorkspaceContext} /> : <>
+        {view === "needs-review" ? <VerificationView statements={heldStatements} onReviewed={() => setActivityRevision((value) => value + 1)} /> : <VerificationNotice count={heldCount} href={toWorkspaceHref({}, "needs-review")} onOpen={() => navigateToView("needs-review")} />}
         {view === "this-month" && <MonthOverview lens={lens} monthly={monthly} balances={balances} state={state} scope={scope} insights={<><RecurringView recurring={recurring} loadError={recurringError} /><ReviewView review={review} loadError={reviewError} onReview={reviewSelectedActivity} /></>} />}
         {view === "all-activity" && <section className="view-intro"><p className="eyebrow">Your private record</p><h1>All activity</h1><p className="scope-note">Scope: {scope}</p><p className="intro">Search a person, account, place, or anything else you remember.</p></section>}
         {view === "people-places" && <MerchantView scope={scope} flows={lens.lens} peoplePlaces={peoplePlaces} query={state.query} onSearch={(query) => changeScope({ query, offset: undefined, selected: undefined })} onShowActivity={(patch) => changeScope(patch, "all-activity")} loadError={peoplePlacesError} />}
