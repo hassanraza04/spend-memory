@@ -61,6 +61,8 @@ export type Transaction = {
 
 export type HeldReason = "invalid_date" | "missing_description" | "unsupported_currency" | "invalid_amount" | "balance_mismatch" | "statement_balance_mismatch" | "statement_total_mismatch" | "uncertain_reading" | "missing_account" | "missing_balance" | "single_transaction" | "no_running_balance";
 export type HeldStatement = { import_run_id: string; document: string; transaction_count: number; acceptable_count: number; reasons: { reason: HeldReason; transaction_count: number }[] };
+export type ReviewedStatement = { import_run_id: string; document: string; accepted_count: number; dismissed_count: number };
+export type HeldRecord = { hasImports: boolean; statements: HeldStatement[]; reviewed: ReviewedStatement[] };
 export type HeldTransaction = {
   transaction_id: string;
   import_run_id: string;
@@ -84,6 +86,7 @@ export type HeldTransaction = {
   expected_balance_minor: number | null;
   printed_balance_minor: number | null;
 };
+export type ReviewedTransaction = Pick<HeldTransaction, "transaction_id" | "import_run_id" | "document" | "date_text" | "description" | "amount_text" | "transaction_date" | "currency" | "amount_minor" | "direction"> & { decision: "accepted" | "dismissed" };
 export type ReviewDecision = "accepted" | "dismissed" | "pending";
 export type ReviewSelection = { transaction_ids: string[] } | { import_run_id: string };
 
@@ -149,9 +152,13 @@ export class ApiClient {
     return this.request<Page<Transaction>>(`/excluded-transactions${query(scope)}`);
   }
 
-  async listUnverifiedStatements(): Promise<HeldStatement[]> {
-    const result = await this.request<{ statements?: HeldStatement[] }>("/unverified-statements");
-    return Array.isArray(result.statements) ? result.statements : [];
+  async getHeldRecord(): Promise<HeldRecord> {
+    const result = await this.request<{ has_imports?: boolean; statements?: HeldStatement[]; reviewed?: ReviewedStatement[] }>("/unverified-statements");
+    return { hasImports: result.has_imports === true, statements: result.statements ?? [], reviewed: result.reviewed ?? [] };
+  }
+
+  async listReviewedTransactions(scope: TransactionScope = {}): Promise<Page<ReviewedTransaction>> {
+    return this.request<Page<ReviewedTransaction>>(`/reviewed-transactions${query(scope)}`);
   }
 
   async listUnverifiedTransactions(scope: TransactionScope = {}): Promise<Page<HeldTransaction>> {

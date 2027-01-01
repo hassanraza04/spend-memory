@@ -339,6 +339,7 @@ td span { max-width: 250px; overflow: hidden; color: var(--muted); font-size: 0.
 .verification-notice p { margin: 0; font-weight: 700; }
 .held-statement tbody tr { cursor: default; }
 .held-statement > .button { margin-top: 0.85rem; }
+.reviewed-statements { margin-top: 2.5rem; }
 .held-actions { display: flex; flex-wrap: wrap; gap: 0.45rem; }
 .held-reason { max-width: 46ch; margin: 0.35rem 0 0; color: var(--muted); font-size: 0.84rem; }
 .status-badge.unverified { margin-right: 0.25rem; color: var(--action); background: color-mix(in srgb, var(--action) 12%, transparent); font-style: normal; }
