@@ -22,7 +22,7 @@ function initialPreset(): Preset {
 }
 
 function savePreset(preset: Preset) {
-  try { window.localStorage?.setItem(presetKey, preset); } catch { /* ponytail: a session preset is enough when storage is unavailable. */ }
+  try { window.localStorage?.setItem(presetKey, preset); } catch { /* A session preset is enough when storage is unavailable. */ }
 }
 
 export function TransactionLedger({ page, lens, state, onScopeChange, onSelect, selectedForGrouping = [], onToggleGrouping, onToggleAll }: Readonly<{

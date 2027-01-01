@@ -1,165 +1,142 @@
 # Spend Memory
 
-Spend Memory turns local financial statements into a private, searchable transaction history with traceable spending explanations.
+Spend Memory turns bank statements into a searchable transaction history on your own computer. Every transaction can be traced to the statement row it came from.
 
-![Spend Memory synthetic demo](apps/web/tests/e2e/demo.spec.ts-snapshots/wide-desktop-darwin.png)
+![Monthly overview using demo data](docs/images/this-month.png)
 
-This is a portfolio and learning project, not a production financial service. It has no accounts, cloud storage, bank connections, payments, analytics trackers, or remote model calls.
-
-## Run locally with Docker
-
-Docker Desktop is the supported way to run Spend Memory. Start Docker Desktop,
-then confirm the Docker client and Compose plugin are available:
-
-```sh
-docker --version
-docker compose version
-```
-
-From the repository root, start the local API and web app:
-
-```sh
-docker compose up --build -d
-docker compose ps
-```
-
-Open [http://127.0.0.1:3000](http://127.0.0.1:3000). Both services bind only
-to this computer. `docker compose down` stops them and keeps their local data
-for the next run.
-
-Node, pnpm, and uv are only needed for source development and checks. They are
-not Docker user prerequisites.
-
-## Try the synthetic demo
-
-The checked-in demo is invented. It includes known merchants, categories,
-recurring payments, a possible duplicate, and review examples. On the first
-screen, choose **Explore the synthetic demo**.
-
-To reset a demo workspace, first make sure it contains no personal statement.
-Choose **Data**, then **Delete local data**, type `DELETE LOCAL DATA`, and
-start the synthetic demo again from the first screen. This permanently clears
-the local workspace. The demo action itself refuses to replace a workspace
-with a real import.
-
-`docker compose down --volumes --remove-orphans` and `make clean-demo` also
-permanently remove the Docker volume. They remove personal statements too, if
-you imported any.
-
-## Import your own statement
-
-Open [http://127.0.0.1:3000](http://127.0.0.1:3000) and choose **Import a
-statement**. Select a supported local CSV or PDF, review its preview, then
-choose **Import selected statement**. The app reads the file from your device
-and stores it locally. It does not send it to a hosted service.
-
-If the synthetic demo is active, the browser asks you to clear its workspace
-before it makes personal import available. Clear the demo before importing a
-personal statement.
+It is a portfolio project, not a production financial service. Statements are parsed and stored locally. There are no accounts, bank connections, cloud storage or hosted models.
 
 ## What it does
 
-- Imports supported local CSV and PDF statements through isolated parser workers.
-- Preserves raw source rows, then uses only verified transactions for totals and analysis.
-- Lists transactions that fail a check with the reason, and lets a person accept or dismiss them.
-- Resolves merchant aliases, finds recurring payments, and surfaces possible duplicates or unusual spend for review.
-- Searches descriptions and structured fields, including accounts, categories, counterparties, date ranges, amounts, currencies, and review state.
-- Lets a person group trusted transactions under a private local counterparty label and see sent, received, and net flow by currency.
-- Explains a spending change with the exact transactions that contributed to it.
+- Imports statements from PDFs, scans and bank CSV exports, including password-protected PDFs.
+- Uses the running balance to check amounts and signs.
+- Holds doubtful entries for review, with the reason. They stay out of totals until you accept them, and any decision can be moved back.
+- Searches by description, account, category, amount, date and currency.
+- Groups merchants and people, and lets you correct names and categories.
+- Flags recurring payments, possible duplicates and unusual spending.
+- Compares a month with the one before and shows what drove the change.
+- Exports your transactions as CSV.
 
-## Supported inputs and limits
+| Search and filter activity | Trace an entry to its source row |
+| --- | --- |
+| ![Activity list](docs/images/activity.png) | ![Source evidence for one transaction](docs/images/source-evidence.png) |
 
-The repository includes one canonical CSV layout and two synthetic PDF layouts. The PDF parsers demonstrate the extension boundary, not universal bank support. Receipt images and transaction screenshots are experimental and disabled by default.
+This made-up statement prints a wrong balance, so its entries wait for a decision:
 
-All real statement data stays on the device. This project does not support Windows, multi-user access, remote access, currency conversion, or cross-currency totals. See [adding a parser](docs/adding-a-parser.md) for the safe extension path.
+![Entries held for review, with one already accepted](docs/images/needs-review.png)
 
-## Architecture
+All screenshots use made-up data.
+
+## Supported statements
+
+Import works by layout, not by bank. **No real bank statement has been tested**, so this table does not promise that a particular bank works.
+
+| Input | Support |
+| --- | --- |
+| Text PDF with a transaction table | Yes, with or without a running balance. Common column names, date formats and number formats are recognised. |
+| Scanned PDF with a transaction table | Yes, through local OCR, in English. Expect some misread, held or missing rows. |
+| Credit card statement with a transaction table | Yes |
+| Bank CSV export | Yes, with common column names and any delimiter. Tested, but not part of the accuracy figures. |
+| Spend Memory CSV | Yes, in the [documented format](sample_data/DATASET.md#canonical-csv-format). AED and PKR only. |
+| Statement that does not name its currency | Yes. The app asks you to choose one. |
+| Screenshots and app lists without a table | No |
+
+Files can be up to 20 MB, and scans up to 40 pages. A statement that cannot be read is refused with a reason.
+
+Know these limits before relying on a total:
+
+- Without a running balance or an account number, every entry waits for review and counts in no total until you accept it. This includes most credit card statements and Spend Memory CSV files. You can accept a whole statement at once.
+- Scans can lose rows. Without a balance column, a lost row or a misread digit can go unnoticed.
+- The amount in the oldest row is not checked unless the statement prints an earlier balance.
+- One balance that does not add up holds every entry in that statement.
+
+[Adding a parser](docs/adding-a-parser.md) explains how to support another layout.
+
+## Run it
+
+You need Docker with the Compose plugin.
+
+```sh
+git clone https://github.com/hassanraza04/spend-memory.git
+cd spend-memory
+docker compose up --build -d
+```
+
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000) and choose **Explore the synthetic demo**, or **Import a statement** to use your own file. Clear the demo before importing personal statements.
+
+`docker compose down` stops the app and keeps your data. `make clean-demo` also deletes the data volume, including any statements you imported.
+
+## How it works
 
 ```mermaid
 flowchart LR
-  statement["Local CSV or PDF"] --> ingress["Safe import ingress"]
-  ingress --> worker["Isolated parser or OCR worker"]
-  worker --> raw["Raw rows and source files\nlocal DuckDB"]
-  raw --> dbt["dbt reconciliation models"]
-  dbt --> trusted["Trusted transaction mart"]
-  trusted --> enrich["Local enrichment and deterministic analysis"]
-  enrich --> api["FastAPI on 127.0.0.1"]
-  api --> web["Next.js personal record"]
+  file["CSV or PDF"] --> checks["File checks"]
+  checks --> worker["Isolated parser process"]
+  worker --> raw["Raw rows in DuckDB"]
+  raw --> dbt["Balance and quality checks in dbt"]
+  dbt --> trusted["Trusted transactions"]
+  dbt --> held["Held for review"]
+  held -->|accepted| trusted
+  held --> api
+  trusted --> enrich["Merchant, recurring and duplicate rules"]
+  trusted --> api["FastAPI"]
+  enrich --> api
+  api --> web["Next.js"]
 ```
 
-The [architecture guide](docs/architecture.md) explains these boundaries and the local refresh flow. The [data model](docs/data-model.md) explains what is immutable, what is an annotation, and why source lineage is retained.
+- **Untrusted files stay contained.** Parsing runs in a separate process with time, memory and file limits.
+- **Raw rows never change.** Corrections are stored beside the original text, so each value can be traced to its page and row.
+- **Money is exact.** Amounts are integers in minor units, with no floating point. Currencies are never combined.
+- **Suggestions stay separate.** Matching rules can label or flag a transaction but cannot change its amount.
 
-## Data pipeline and reasoning rules
+Built with Python 3.12, FastAPI, DuckDB, dbt, PyMuPDF, Tesseract, Next.js, React and TypeScript.
 
-1. Validate an untrusted file, select a parser in a spawned worker, and store source-faithful rows.
-2. Use dbt to normalize amounts and directions, reconcile the import, and build trusted analytics marts.
-3. Run local enrichment only after reconciliation. Merchant, category, counterparty, recurring, and review information remains separate from financial facts.
-4. Query the trusted mart through the local API and show every aggregate with transaction and source evidence.
+More detail: [architecture](docs/architecture.md), [data model](docs/data-model.md), [privacy](docs/privacy.md), [threat model](docs/threat-model.md) and [design decisions](docs/adr).
 
-Money is always deterministic. Amounts are signed integer minor units in storage and are never calculated by ML or floating point. Heuristics handle ambiguity such as merchant aliases and recurring patterns, but they only make suggestions or annotations that a person can review.
+## Accuracy
 
-## Methods and baselines
+There is no accuracy figure for real statements. These results come from randomly drawn, made-up layouts, produced by the same generator used while building the reader. Each text PDF figure covers 300 statements (4,789 rows), and each scan figure covers 40 statements (658 rows).
 
-Merchant matching uses normalized aliases, text similarity, and local confirmed corrections. Its held-out evaluation compares that approach with exact alias matching. Search uses a local lexical baseline with structured filters. There is no hosted inference, downloaded model, semantic index, or external merchant lookup.
+Rows read exactly right, counting date, signed amount and currency. Percentages are rounded down.
 
-Recurring and duplicate detection use transparent date, amount, account, currency, and direction rules. They produce candidates, not changed transactions or altered totals.
+| Statement type | Text PDF | Clean scan | Tilted scan | Poor scan |
+| --- | ---: | ---: | ---: | ---: |
+| Account with a running balance | 100% | 95.4% | 98.0% | 87.0% |
+| Account without a balance column | 100% | 86.3% | 89.9% | 83.8% |
+| Credit card without a balance column | 99.5% | 93.9% | 93.6% | 77.5% |
+| Account that does not name its currency | 100% | 91.3% | 95.5% | 89.3% |
 
-## Evaluation
+Rows from refused statements count as not read. Scans can also go wrong without a warning. The worst single test of 658 rows had 5 wrong rows that were not flagged, and the worst for missing rows lost 15. The text PDF tests had no lost rows and no unflagged wrong rows. The [coverage report](evaluations/artifacts/STATEMENT_COVERAGE.md) has every count, the limits and the commands to measure it again.
 
-The reproducible [evaluation report](evaluations/artifacts/REPORT.md) uses only the immutable 864-row synthetic ledger.
+Merchant matching, recurring payments, duplicates and search have only small hand-written checks of 3 to 5 records. The [evaluation report](evaluations/artifacts/REPORT.md) lists them. They catch regressions and do not measure accuracy.
 
-| Measure | Result |
-| --- | ---: |
-| Extraction field precision and recall | 100% / 100% |
-| Exact amount accuracy and reconciliation rate | 100% / 100% |
-| Held-out merchant precision, recall, coverage | 100% / 100% / 100% |
-| Recurring precision and recall | 100% / 100% |
-| Duplicate precision at review threshold | 100% |
-| Search Recall@5, MRR, filter correctness | 100% / 100% / 100% |
+## Development
 
-The recorded local benchmark ran on an Apple M2 MacBook Air with 16 GB RAM and macOS 15.6. It imported the 864 synthetic transactions in 2063.13 ms and ran the fixed 50-query search suite in 0.59 ms. These are local measurements, not production performance claims. Regenerate the report with:
+Source development needs Python 3.12, [uv](https://docs.astral.sh/uv/), Node 24, pnpm and Tesseract.
 
 ```sh
-PYTHONPATH=apps/api:. uv run python -m evaluations.generate --output evaluations/artifacts
+uv sync --locked
+pnpm install --frozen-lockfile
+pnpm --dir apps/web exec playwright install chromium
 ```
 
-## Privacy model
-
-Original files, raw rows, trusted data, and corrections remain in the local
-Docker volume by default. The volume contains the configured local data
-directory and DuckDB file. For source development outside Docker, the default
-paths are `data/` for documents and `spend-memory.duckdb` for the database.
-Set `SPEND_MEMORY_DATA_DIRECTORY` and `DUCKDB_PATH` to use other local paths.
-The browser keeps only small interface preferences. Parser and OCR workers have
-input checks and resource limits. State-changing browser requests must
-originate from the local web app.
-
-Read [privacy.md](docs/privacy.md) and the [threat model](docs/threat-model.md) for the protections and their limits. A future hosted demo must use synthetic data and disable imports in both its interface and API. Do not commit real statements, exports, screenshots, or logs.
-
-## Repository structure
+```sh
+make lint    # Ruff and ESLint
+make test    # API and web tests
+make e2e     # browser tests with synthetic data
+```
 
 ```text
-apps/api/        FastAPI routes, local services, parser workers, and tests
-apps/web/        Next.js interface, component tests, and Playwright workflows
-analytics/       dbt reconciliation and trusted analytics models
-evaluations/     reproducible synthetic quality and runtime reports
-sample_data/     deterministic synthetic statements and expected ledger
-docs/            architecture, privacy, threat model, and extension guides
+apps/api/      API, statement readers, storage and tests
+apps/web/      web interface and browser tests
+analytics/     dbt models and reconciliation tests
+evaluations/   evaluation scripts and reports
+sample_data/   synthetic statements and expected results
+docs/          design and privacy notes
 ```
 
-## Development checks
+Do not commit real statements, exports or screenshots of personal data.
 
-```sh
-make lint
-make test
-pnpm --dir apps/web build
-make e2e
-```
+## Licence
 
-`make e2e` uses synthetic fixtures only. The GitHub workflow also builds the Docker Compose stack and checks its loopback endpoints.
-
-## Add a parser
-
-New statement formats must be local, picklable parser implementations with a stable ID and version, source-faithful output, synthetic conformance data, and registry registration. They must not calculate money, write to storage directly, or silently correct a source row.
-
-Follow the complete [parser guide](docs/adding-a-parser.md).
+[MIT](LICENSE)

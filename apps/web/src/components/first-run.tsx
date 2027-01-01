@@ -30,7 +30,7 @@ function markDemoWorkspace(isDemo: boolean) {
     if (isDemo) window.localStorage?.setItem(demoWorkspaceKey, "true");
     else window.localStorage?.removeItem(demoWorkspaceKey);
   } catch {
-    // ponytail: keep the current-session safety gate when browser storage is unavailable.
+    // Keep the current-session safety gate when browser storage is unavailable.
   }
 }
 

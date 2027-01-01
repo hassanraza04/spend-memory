@@ -44,7 +44,7 @@ Recurring candidates use immutable generations. Membership is validated before a
 
 The API is versioned under `/api/v1`, binds to `127.0.0.1`, uses strict request and response contracts, and returns safe error envelopes. Reads run beside imports. Writes take turns, and only a dbt build or a data deletion needs the database to itself. A filesystem lock keeps other local processes out. Browser-originated mutations must come from the local web app.
 
-The web app keeps route state in the URL and only harmless preferences in browser storage. It displays formatted money but performs no monetary arithmetic. Every aggregate links back to included transactions and their source location.
+The web app keeps route state in the URL and only harmless preferences in browser storage. It displays formatted money but performs no monetary arithmetic. Every transaction can be traced to its source document and location.
 
 ## Why this shape
 

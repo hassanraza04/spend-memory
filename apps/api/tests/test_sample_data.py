@@ -74,7 +74,6 @@ def test_docker_context_excludes_sensitive_and_bulky_local_paths() -> None:
         "node_modules/",
         ".pytest_cache/",
         "apps/api/data/",
-        ".superpowers/",
     } <= ignored_paths
     assert "sample_data/" not in ignored_paths
 

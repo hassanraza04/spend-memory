@@ -40,3 +40,4 @@ None in this synthetic run.
 - The image-only OCR fixture is exploratory and has no immutable ledger label.
 - Category learning and semantic indexing are deliberately not product features yet.
 - Runtime numbers are local-machine measurements, not performance guarantees.
+- Merchant, recurring, duplicate and search scores come from hand-written cases: 4 descriptors, 3 rows, 3 rows, and 50 queries over 5 rows. They are regression checks, not accuracy estimates.

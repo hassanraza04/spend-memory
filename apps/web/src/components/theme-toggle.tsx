@@ -18,7 +18,7 @@ function saveTheme(theme: Theme) {
   try {
     window.localStorage?.setItem(storageKey, theme);
   } catch {
-    // ponytail: keep the chosen theme for this session when browser storage is unavailable.
+    // Keep the chosen theme for this session when browser storage is unavailable.
   }
 }
 
