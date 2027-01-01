@@ -82,6 +82,7 @@ class _Header:
     named_words: int = 0
     dates_aligned: bool = False
     currency: str | None = None  # the one its amount columns are headed with
+    is_guessed: bool = False  # a column was worked out from its numbers, not its name
 
     @property
     def useful(self) -> int:
@@ -111,6 +112,7 @@ class _ReadLine:
     left: float = 0.0
     has_unread_date: bool = False
     has_second_amount: bool = False
+    has_stray_amount: bool = False  # printed among the amounts, but not read as one
 
 
 @dataclass(frozen=True)
@@ -145,13 +147,14 @@ def read_tables(pages: Sequence[Page]) -> TableResult:
     for page in pages:
         lines = group_lines(page.words)
         start = 0
-        for next_header in (*_find_headers(lines), None):
+        for next_header in (*_find_headers(lines, scanned=page.scanned), None):
             stop = len(lines) if next_header is None else next_header.first_line
             if header is not None:
                 body = [
                     line for line in lines[start:stop] if _fingerprint(line) not in repeated
                 ]
-                found = _in_section(_read_body(body, header, page), section)
+                body_rows, header = _settle_body(body, header, page)
+                found = _in_section(body_rows, section)
                 if not page.scanned:
                     _carry_date(rows, found)
                 _name_currency(found, header)
@@ -181,7 +184,11 @@ def _name_currency(rows: Sequence[TableRow], header: _Header) -> None:
 def _read_earlier(
     pages: Sequence[Page], header: _Header, repeated: set[tuple[str, int]]
 ) -> list[TableRow]:
-    """Read pages whose own column names were illegible, if their balances add up."""
+    """Read pages whose own column names were illegible.
+
+    Balances that add up prove the columns. Without them, a scanned row is held for
+    review, because leaving it out would lose it without a word.
+    """
     rows = []
     for page in pages:
         lines = [line for line in group_lines(page.words) if _fingerprint(line) not in repeated]
@@ -190,6 +197,10 @@ def _read_earlier(
             found, scanned=page.scanned, decimals=page.decimals
         )
         if checked and agreeing * 2 > checked:
+            rows.extend(found)
+        elif page.scanned:
+            for row in found:
+                row.is_disputed = True
             rows.extend(found)
     return rows
 
@@ -279,13 +290,13 @@ def _repeated_lines(pages: Sequence[Page]) -> set[tuple[str, int]]:
 # Headers
 
 
-def _find_headers(lines: Sequence[Line]) -> Iterator[_Header]:
+def _find_headers(lines: Sequence[Line], *, scanned: bool = False) -> Iterator[_Header]:
     candidates = [
         header
         for start in range(len(lines))
         for size in (1, 2, 3)
         if start + size <= len(lines)
-        and (header := _header_from(lines[start : start + size], start))
+        and (header := _header_from(lines[start : start + size], start, scanned=scanned))
     ]
     while candidates:
         first = candidates[0]
@@ -298,15 +309,19 @@ def _find_headers(lines: Sequence[Line]) -> Iterator[_Header]:
         candidates = [item for item in candidates if item.first_line > best.last_line]
 
 
-def _header_from(lines: Sequence[Line], first_line: int) -> _Header | None:
+def _header_from(
+    lines: Sequence[Line], first_line: int, *, scanned: bool = False
+) -> _Header | None:
     words = [word for line in lines for word in line.words]
     if len(words) > 30:
         return None
     if len(lines) > 1 and any(_has_values(line) for line in lines):
         return None  # A first row can describe itself in the same words as a heading.
     height = _text_height(words)
+    # OCR measures the letters alone, and a PDF the full height of their line.
+    reach = (2.8 if scanned else 2.2) * height
     if len(lines) > 1 and any(
-        below.middle - above.middle > 2.2 * height
+        below.middle - above.middle > reach
         for above, below in pairwise(lines)
     ):
         return None
@@ -385,7 +400,11 @@ def _names_in_stack(lines: Sequence[Line], height: float) -> tuple[list[Column],
         pieces: list[list[Word]] = []
         for word in line.words:
             # Apart, "Paid" and "in" would each name a column, and the wrong one.
-            is_pair = columns.is_split_name(pieces[-1][-1].text, word.text) if pieces else False
+            is_pair = bool(pieces) and (
+                columns.is_split_name(pieces[-1][-1].text, word.text)
+                or columns.column_role(" ".join(w.text for w in (*pieces[-1], word)))
+                in {columns.DATE, columns.VALUE_DATE}
+            )
             if pieces and word.x0 - pieces[-1][-1].x1 <= (1.5 if is_pair else 0.7) * height:
                 pieces[-1].append(word)
             else:
@@ -550,41 +569,71 @@ def _distance(token: _Token, column: Column) -> float:
 
 
 def _read_body(lines: Sequence[Line], header: _Header, page: Page) -> list[TableRow]:
-    """Read rows, working out any column whose name is not in the vocabulary."""
+    return _settle_body(lines, header, page)[0]
+
+
+def _settle_body(
+    lines: Sequence[Line], header: _Header, page: Page
+) -> tuple[list[TableRow], _Header]:
+    """Read rows, working out any column whose name is not in the vocabulary.
+
+    The header comes back with the columns that were worked out, for the pages that
+    follow without names of their own.
+    """
     rows = _read_named(lines, _without_unknown(header), page)
     missing = [
         role
         for role in (columns.DEBIT, columns.CREDIT, columns.BALANCE)
         if not header.of(role) and not (role != columns.BALANCE and header.of(columns.AMOUNT))
     ]
-    unknown = [column for column in header.of(columns.UNKNOWN) if _holds_numbers(lines, column)]
+    unknown = [column for column in header.of(columns.UNKNOWN) if _holds_numbers(lines, column, header)]
+    # "1234" under "Card" is no amount where the amounts print cents.
+    prints_cents = any(_CENTS.search(row.debit_or_credit()) for row in rows)
+    has_amounts = any(
+        not prints_cents or _holds_numbers(lines, column, header, with_cents=True)
+        for column in unknown
+    )
     if not missing or not unknown:
-        return rows
+        if header.is_guessed or has_amounts:
+            _doubt_lone_side(rows, header)
+        return rows, header
 
     def quality(candidate: list[TableRow]) -> tuple[int, int]:
         agreeing, _ = balance_agreement(
             candidate, scanned=page.scanned, decimals=page.decimals
         )
-        return agreeing, sum(bool(row.debit_or_credit()) for row in candidate)
+        # An amount of 0.00 stands for an empty cell.
+        return agreeing, sum(
+            re.search(r"[1-9]", row.debit_or_credit()) is not None for row in candidate
+        )
 
-    best = quality(rows)
+    best, settled = quality(rows), header
     size = min(len(missing), len(unknown))
     for chosen in combinations(unknown, size):
         for roles in permutations(missing, size):
             named = dict(zip(chosen, roles, strict=True))
-            guess = _without_unknown(
-                replace(
-                    header,
-                    columns=tuple(
-                        replace(column, role=named[column]) if column in named else column
-                        for column in header.columns
-                    ),
-                )
+            guess = replace(
+                header,
+                columns=tuple(
+                    replace(column, role=named[column]) if column in named else column
+                    for column in header.columns
+                ),
+                is_guessed=True,
             )
-            candidate = _read_named(lines, guess, page)
+            candidate = _read_named(lines, _without_unknown(guess), page)
             if quality(candidate) > best:
-                rows, best = candidate, quality(candidate)
-    return rows
+                rows, best, settled = candidate, quality(candidate), guess
+    if settled.is_guessed or has_amounts:
+        _doubt_lone_side(rows, settled)
+    return rows, settled
+
+
+def _doubt_lone_side(rows: Sequence[TableRow], header: _Header) -> None:
+    """Only a balance can show that amounts beside an unknown name are on the right side."""
+    is_lone = bool(header.of(columns.DEBIT)) != bool(header.of(columns.CREDIT))
+    if header.is_guessed or is_lone:
+        for row in rows:
+            row.is_doubtful = True
 
 
 def _without_unknown(header: _Header) -> _Header:
@@ -597,9 +646,19 @@ def _without_unknown(header: _Header) -> _Header:
     )
 
 
-def _holds_numbers(lines: Sequence[Line], column: Column) -> bool:
+def _holds_numbers(
+    lines: Sequence[Line], column: Column, header: _Header, *, with_cents: bool = False
+) -> bool:
+    """Whether numbers stand under this heading, or nearer to it than to any other."""
     return any(
-        token.kind == "money" and token.x1 > column.x0 and token.x0 < column.x1
+        token.kind == "money"
+        and (not with_cents or _CENTS.search(token.text))
+        and (
+            token.x1 > column.x0
+            and token.x0 < column.x1
+            or _CENTS.search(token.text)
+            and min(header.columns, key=lambda item: _distance(token, item)) is column
+        )
         for line in lines
         for token in _tokens(line.words)
     )
@@ -632,7 +691,7 @@ def _read_named(lines: Sequence[Line], header: _Header, page: Page) -> list[Tabl
                 _place(line, tokens, header, placement, page)
                 for line, tokens in zip(lines, tokenized, strict=True)
             ],
-            page.number,
+            page,
             height,
         )
         agreeing, _checked = balance_agreement(
@@ -650,7 +709,7 @@ def _read_named(lines: Sequence[Line], header: _Header, page: Page) -> list[Tabl
         undated = [row for row in rows if row.date_is_carried]
         if len(undated) * 10 <= len(rows):
             for row in undated:
-                row.date = ""
+                row.is_disputed = True
         return rows
     return [
         row for row in rows if row.debit_or_credit() or row.balance or row.has_other_amount
@@ -658,16 +717,17 @@ def _read_named(lines: Sequence[Line], header: _Header, page: Page) -> list[Tabl
 
 
 def _is_side_unclear(rows: Sequence[TableRow], placement: _Placement, header: _Header) -> bool:
-    """Numbers in only one of two columns, printed under neither name, may be in either."""
+    """Numbers in only one of two columns, under neither name or under both, may be in either."""
     if header.of(columns.BALANCE) or not (header.of(columns.DEBIT) and header.of(columns.CREDIT)):
         return False
     if any(row.debit for row in rows) == any(row.credit for row in rows):
         return False
-    return not any(
-        x0 < column.x1 and x1 > column.x0
-        for x0, x1, role in placement
-        for column in header.of(role)
-    )
+    sides = header.of(columns.DEBIT, columns.CREDIT)
+    for x0, x1, role in placement:
+        under = [column.role for column in sides if x0 < column.x1 and x1 > column.x0]
+        if under == [role]:
+            return False
+    return True
 
 
 def _number_bands(
@@ -825,6 +885,9 @@ def _place(
         elif last_role and re.fullmatch(r"(?:CR|DR)\.?", token.text, re.IGNORECASE):
             cells[last_role].append(token.text)
             continue
+        elif last_role and page.scanned and re.fullmatch(r"[O0QG]R\.?", token.text):
+            has_second_amount = True  # CR or DR, and nothing shows which.
+            continue
         if role is None:
             role = _text_role(token, header)
         else:
@@ -847,10 +910,19 @@ def _place(
         cells={role: " ".join(texts) for role, texts in cells.items()},
         left=line.words[0].x0 if left is None else left,
         has_second_amount=has_second_amount,
+        has_stray_amount=page.scanned
+        and any(
+            token not in used
+            and re.search(r"\d[.,]\d{2}\b", token.text)
+            and token.x0 < x1
+            and token.x1 > x0
+            for token in tokens
+            for x0, x1, _ in placement
+        ),
         has_unread_date=row_date is None
         and any(
             # OCR can turn a whole date into letters.
-            re.search(r"\w" if page.scanned else r"\d", token.text)
+            re.search(r"[\w?]" if page.scanned else r"\d", token.text)
             and token.x0 < column.x1
             and token.x1 > column.x0
             for token in tokens
@@ -901,7 +973,7 @@ def _text_role(token: _Token, header: _Header) -> str:
 # Rows
 
 
-def _assemble(lines: Sequence[_ReadLine], page_number: int, height: float) -> list[TableRow]:
+def _assemble(lines: Sequence[_ReadLine], page: Page, height: float) -> list[TableRow]:
     """Join wrapped lines to the row they belong to."""
     anchors: list[tuple[int, TableRow]] = []
     borrowed: list[TableRow] = []
@@ -912,7 +984,7 @@ def _assemble(lines: Sequence[_ReadLine], page_number: int, height: float) -> li
             cells.get(role) for role in (columns.DEBIT, columns.CREDIT, columns.AMOUNT)
         )
         if columns.DATE in cells or is_balance_label(description) and (has_amount or columns.BALANCE in cells):
-            anchors.append((index, _row(line, page_number)))
+            anchors.append((index, _row(line, page.number)))
         elif _FOOTER.match(line.text):
             continue
         elif has_amount and anchors:
@@ -930,21 +1002,28 @@ def _assemble(lines: Sequence[_ReadLine], page_number: int, height: float) -> li
                 previous.confidence = min(previous.confidence, line.confidence)
                 _append(previous, line)
                 borrowed.append(previous)
-            elif previous.date:
+            elif (
+                previous.date
+                or line.has_unread_date
+                or not is_balance_label(previous.description)
+            ):
                 # Some banks print a date once for all of that day's rows.
-                row = _row(line, page_number)
-                if not line.has_unread_date:
+                row = _row(line, page.number)
+                if previous.date and not line.has_unread_date:
                     row.date, row.date_is_carried = previous.date, True
                 anchors.append((index, row))
         elif has_amount and columns.VALUE_DATE in cells:
             # The day started on the page before, which read_tables looks up.
-            row = _row(line, page_number)
+            row = _row(line, page.number)
             row.date_is_carried = True
             anchors.append((index, row))
+        elif has_amount and (line.has_unread_date or page.scanned):
+            anchors.append((index, _row(line, page.number)))
     _attach_wrapped_text(lines, anchors, height)
     rows = [row for _, row in anchors]
-    if len(borrowed) * 2 <= len(rows):
+    if page.scanned or len(borrowed) * 2 <= len(rows):
         # Elsewhere the amount is on the line with the date, so this one may be a summary.
+        # On a tilted scan it may belong to the row above or below.
         for row in borrowed:
             row.is_doubtful = True
     for row in reversed(rows):
@@ -986,6 +1065,7 @@ def _append(row: TableRow, line: _ReadLine, *, before: bool = False) -> None:
     row.description = " ".join(part for part in parts if part)
     texts = (line.text, row.source_text) if before else (row.source_text, line.text)
     row.source_text = "\n".join(texts)
+    row.is_doubtful |= line.has_stray_amount
 
 
 def _attach_wrapped_text(

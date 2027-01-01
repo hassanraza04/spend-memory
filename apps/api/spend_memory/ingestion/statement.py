@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from itertools import pairwise
 
@@ -20,6 +20,7 @@ from spend_memory.ingestion.values import (
     find_currency,
     is_same_currency,
     minor_units,
+    out_of_order,
     parse_amount,
     printed_currency,
     stated_currencies,
@@ -161,7 +162,7 @@ def build_transactions(
 
     date_texts = [clean_scanned_date(row.date) if scanned else row.date for row in rows]
     dates = DateReader(
-        date_texts, context=context, currency=statement_currency
+        date_texts, context=context, currency=statement_currency, scanned=scanned
     )
     if dates.missing_year:
         raise StatementParserError(ParserErrorCode.YEAR_NOT_FOUND)
@@ -191,6 +192,9 @@ def build_transactions(
         else:
             # A card's balance is money owed, so it moves the other way.
             signed[index] = -change if is_card else change
+    misplaced = _misplaced(rows, [dates.read(text) for text in date_texts]) if scanned else set()
+    # Some banks print 0.00 on the side that has no amount.
+    fills_both_sides = scanned and 2 * sum(bool(row.debit and row.credit) for row in rows) > len(rows)
     account = find_account(context)
 
     transactions: list[ParsedRawTransaction] = []
@@ -205,7 +209,9 @@ def build_transactions(
         value = signed[index]
         minor = None if value is None else minor_units(value, row_currency)
         if minor == 0:
-            continue
+            if not (fills_both_sides and bool(row.debit) != bool(row.credit)):
+                continue
+            minor = None  # The amount beside this 0.00 was not read.
         if posted is None or minor is None:
             unreadable += 1
         confidence = row.confidence
@@ -224,6 +230,7 @@ def build_transactions(
             or is_doubtful and not reader.confirms(index, signed[index], is_card=is_card)
             or dates.is_doubtful(date_texts[index])
             or posted is None
+            or index in misplaced
             or posted > newest_likely
             or scanned and abs(posted - usual) > timedelta(days=200)
             or reader.contradicts_balance(index, signed[index], is_card=is_card)
@@ -251,6 +258,18 @@ def build_transactions(
     if unreadable > len(transactions) * _MAX_UNREADABLE_SHARE:
         raise StatementParserError(ParserErrorCode.ROWS_UNREADABLE)
     return transactions
+
+
+def _misplaced(rows: Sequence[TableRow], days: Sequence[date | None]) -> set[int]:
+    """Rows with a date that is out of place among the rows of the same list."""
+    lists: dict[tuple[str | None, str], list[int]] = {}
+    for index, row in enumerate(rows):
+        lists.setdefault((row.account, row.kind), []).append(index)
+    return {
+        places[place]
+        for places in lists.values()
+        for place in out_of_order([days[index] for index in places])
+    }
 
 
 def balance_agreement(

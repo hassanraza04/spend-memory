@@ -42,3 +42,8 @@ def test_an_extra_row_does_not_hide_a_lost_one() -> None:
 def test_numbers_in_descriptions_under_one_wide_heading_are_not_amounts() -> None:
     # The two headings touch, so "SHELL STATION 114" stands under the amount heading.
     assert score(layout_of_kind(20289, "credit card"), "text PDF").is_complete
+
+
+def test_a_stacked_heading_is_not_joined_to_the_next_column() -> None:
+    # "Transaction" stands above "Date", close to "Remarks".
+    assert score(layout_of_kind(70236, "no balance"), "text PDF").is_complete

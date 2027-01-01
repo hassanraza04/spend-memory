@@ -7,13 +7,23 @@ from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from enum import Enum
-from itertools import pairwise
+from functools import cached_property
 from math import atan, ceil, degrees, radians, tan
-from statistics import median
 from time import monotonic
 
 import fitz
 import numpy as np
+
+from spend_memory.ingestion.ocr_words import OcrWord
+from spend_memory.ingestion.page_image import (
+    INK,
+    Strip,
+    as_pnm,
+    clean,
+    on_white_paper,
+    separate_uneven_cells,
+)
+from spend_memory.ingestion.second_look import look_again
 
 
 class OcrErrorCode(str, Enum):
@@ -175,6 +185,7 @@ def _run_tesseract(
     executable: str = "tesseract",
     dpi: int = 200,
     output: str | None = None,
+    characters: str = "",
 ) -> str:
     """Run Tesseract for the private parser-worker OCR helper."""
     command = [
@@ -187,6 +198,7 @@ def _run_tesseract(
         "6",
         "-l",
         "eng",
+        *(["-c", f"tessedit_char_whitelist={characters}"] if characters else []),
         *([output] if output else []),
     ]
     try:
@@ -211,26 +223,14 @@ def _run_tesseract(
     return completed.stdout.decode("utf-8", errors="replace")
 
 
-@dataclass(frozen=True)
-class OcrWord:
-    """One recognised word, positioned in rendered pixels."""
-
-    x0: float
-    y0: float
-    x1: float
-    y1: float
-    text: str
-    confidence: float
-
-
 _OTHER_TURNS = (90, 270, 180)
 _CONFIDENT_PAGE = 0.6
 _MIN_CONFIDENT_WORDS = 10
 # Above this, a second look at the page rarely changes anything.
 _SURE_PAGE = 0.9
 _ENLARGEMENT = 1.5
-_MIN_SKEW_DEGREES = 0.4
-_MAX_SKEW_DEGREES = 12.0
+_MIN_TILT_DEGREES = 0.4
+_MAX_TILT_DEGREES = 12.0
 
 
 def _read_scanned_pages_in_worker(
@@ -244,44 +244,54 @@ def _read_scanned_pages_in_worker(
         raise OcrError(OcrErrorCode.PAGE_LIMIT)
     deadline = monotonic() + limits.timeout_seconds
     best: dict[int, tuple[float, tuple[OcrWord, ...]]] = {}
+    read_pages: dict[int, tuple[OcrWord, ...]] = {}
+    renders: dict[tuple[int, float, float], _Render] = {}
+    tilts: dict[tuple[int, float], float] = {}
+
+    def render(index: int, turn: float, enlargement: float) -> _Render:
+        # Rendering stays on this thread because MuPDF is not thread safe.
+        key = index, turn, enlargement
+        if key not in renders:
+            renders[key] = _Render(pdf[index], turn, enlargement, limits, deadline)
+        return renders[key]
+
+    def levelled(turns: Sequence[tuple[int, int]]) -> list[tuple[int, float]]:
+        """Correct each turn for the tilt of the page, and note any tilt too small to matter."""
+        pictures = [
+            _picture(pdf[index], turn, 1_200 / max(pdf[index].rect.width, pdf[index].rect.height))
+            for index, turn in turns
+        ]
+        level = []
+        for (index, turn), tilt in zip(turns, pool.map(_tilt_degrees, pictures), strict=True):
+            is_level = abs(tilt) < _MIN_TILT_DEGREES
+            level.append((index, float(turn) if is_level else turn - tilt))
+            tilts[level[-1]] = tilt if is_level else 0.0
+        return level
 
     def read(
         turns: Sequence[tuple[int, float]],
         *,
         simplified: bool = False,
         enlarged: bool = False,
-        required_gain: float = 1.0,
     ) -> None:
-        # Rendering stays on this thread because MuPDF is not thread safe.
-        jobs = [
-            (index, turn, image)
-            for index, turn in turns
-            if (image := _render(pdf[index], turn, deadline, limits, simplified, enlarged))
-        ]
-        results = pool.map(lambda job: _recognise(job[2], deadline), jobs)
-        for (index, turn, _image), words in zip(jobs, results, strict=True):
+        jobs = [render(index, turn, _ENLARGEMENT if enlarged else 1.0) for index, turn in turns]
+        results = pool.map(lambda job: _recognise(job, simplified), jobs)
+        for (index, turn), words in zip(turns, results, strict=True):
             current = best.get(index)
-            if current is None or (
-                _page_score(words) > required_gain * _page_score(current[1])
-            ):
+            if current is None or _page_score(words) > _page_score(current[1]):
                 best[index] = (turn, words)
 
     with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
-        for batch in _batches(page_indexes, 8):
-            read([(index, 0.0) for index in batch])
+        for batch in _batches(page_indexes, 4):
+            renders.clear()
+            read(levelled([(index, 0) for index in batch]))
             for index in batch:
                 if not _is_confident(best[index][1]):
-                    read([(index, float(turn)) for turn in _OTHER_TURNS])
-            tilted = []
-            for index in batch:
-                turn, words = best[index]
-                skew = _skew_degrees(words)
-                skew += _remaining_tilt(pdf[index], turn - skew)
-                if abs(skew) >= _MIN_SKEW_DEGREES:
-                    tilted.append((index, turn - skew))
-            # Rows only line up on a level page, so accept a slightly worse reading.
-            read(tilted, required_gain=0.8)
+                    read(levelled([(index, turn) for turn in _OTHER_TURNS]))
             read([(index, best[index][0]) for index in batch], simplified=True)
+            for index, turn, enlargement in list(renders):
+                if turn != best[index][0]:
+                    del renders[index, turn, enlargement]
             # Small or faint type reads better enlarged, and thin type reads worse.
             unsure = [
                 (index, turn)
@@ -291,10 +301,22 @@ def _read_scanned_pages_in_worker(
             ]
             read(unsure, enlarged=True)
             read(unsure, simplified=True, enlarged=True)
-    return {
-        index: _level_words(words, _remaining_tilt(pdf[index], turn))
-        for index, (turn, words) in best.items()
-    }
+            checks = {}
+            for index in batch:
+                turn, words = best[index]
+                pictures = [
+                    render(index, turn, enlargement)
+                    for enlargement in (1.0, _ENLARGEMENT, 2.0)
+                ]
+                checks[index] = pool.submit(_check, words, pictures, tilts[index, turn])
+            read_pages |= {index: check.result() for index, check in checks.items()}
+    return read_pages
+
+
+def _check(
+    words: tuple[OcrWord, ...], pictures: Sequence[_Render], tilt: float
+) -> tuple[OcrWord, ...]:
+    return _level_words(look_again(words, pictures, tan(radians(tilt))), tilt)
 
 
 def _batches(items: Sequence[int], size: int) -> Iterator[Sequence[int]]:
@@ -319,176 +341,65 @@ def _page_score(words: tuple[OcrWord, ...]) -> float:
     )
 
 
-@dataclass(frozen=True)
-class _Image:
-    content: bytes
-    dpi: int
-    enlargement: float = 1.0
-    # Height of each strip, and the page row it came from, when strips were moved.
-    strips: tuple[tuple[int, int], ...] = ()
+class _Render:
+    """One page at one turn and enlargement, cleaned on the thread that first needs it."""
+
+    def __init__(
+        self, page: fitz.Page, turn: float, enlargement: float, limits: OcrLimits, deadline: float
+    ) -> None:
+        longest = max(page.rect.width, page.rect.height)
+        zoom = min(limits.render_dpi / 72, limits.max_image_height / longest) * enlargement
+        _remaining_seconds(deadline)
+        self._raw = _picture(page, turn, zoom)
+        self._deadline = deadline
+        self._dpi = max(70, round(zoom * 72))
+        self.scale = enlargement
+
+    @cached_property
+    def pixels(self) -> np.ndarray:
+        pixels = clean(self._raw)
+        del self._raw  # Several pages are held at once.
+        return pixels
+
+    def read(self, pixels: np.ndarray, characters: str = "") -> list[OcrWord]:
+        """Recognise a picture made from this page's pixels."""
+        tsv = _run_tesseract(
+            as_pnm(pixels),
+            _remaining_seconds(self._deadline),
+            dpi=self._dpi,
+            output="tsv",
+            characters=characters,
+        )
+        return _words_from_tsv(tsv)
 
 
-def _render(
-    page: fitz.Page,
-    turn: float,
-    deadline: float,
-    limits: OcrLimits,
-    simplified: bool,
-    enlarged: bool,
-) -> _Image | None:
-    """Return the page as an image, or None if there was nothing to simplify."""
-    longest = max(page.rect.width, page.rect.height)
-    usual_zoom = min(limits.render_dpi / 72, limits.max_image_height / longest)
-    enlargement = _ENLARGEMENT if enlarged else 1.0
-    zoom = usual_zoom * enlargement
-    _remaining_seconds(deadline)
+def _picture(page: fitz.Page, turn: float, zoom: float) -> np.ndarray:
     pixmap = page.get_pixmap(
-        matrix=fitz.Matrix(zoom, zoom).prerotate(turn),
-        colorspace=fitz.csGRAY,
-        alpha=False,
+        matrix=fitz.Matrix(zoom, zoom).prerotate(turn), colorspace=fitz.csGRAY, alpha=False
     )
-    dpi = max(70, round(zoom * 72))
+    # The pixmap frees its memory, so the pixels have to be copied out of it.
+    return np.array(pixmap.samples_mv).reshape(pixmap.height, pixmap.stride)
+
+
+def _recognise(render: _Render, simplified: bool) -> tuple[OcrWord, ...]:
+    """Read the page, or nothing when asked to simplify a page that is simple already."""
     if not simplified:
-        return _Image(pixmap.tobytes("png"), dpi, enlargement)
-    erased = _erase_ruled_lines(pixmap)
-    strips = _separate_uneven_cells(_pixels(pixmap))
-    if len(strips) == 1 and not erased:
-        return None
-    content = _as_png(np.vstack([strip.pixels for strip in strips]))
-    return _Image(content, dpi, enlargement, tuple((len(strip.pixels), strip.top) for strip in strips))
+        return tuple(_to_page(word, render.scale, ()) for word in render.read(render.pixels))
+    strips = separate_uneven_cells(render.pixels)
+    if len(strips) == 1:
+        return ()
+    words = render.read(np.vstack([strip.pixels for strip in strips]))
+    return tuple(_to_page(word, render.scale, strips) for word in words)
 
 
-def _pixels(pixmap: fitz.Pixmap) -> np.ndarray:
-    return np.frombuffer(pixmap.samples_mv, dtype=np.uint8).reshape(
-        pixmap.height, pixmap.stride
-    )
-
-
-def _as_png(pixels: np.ndarray) -> bytes:
-    height, width = pixels.shape
-    return fitz.Pixmap(fitz.csGRAY, width, height, pixels.tobytes(), False).tobytes("png")
-
-
-@dataclass(frozen=True)
-class _Strip:
-    """Rows of pixels, and where their first row sat on the page."""
-
-    pixels: np.ndarray
-    top: int
-
-
-def _separate_uneven_cells(pixels: np.ndarray) -> list[_Strip]:
-    """Move wrapped cells below the single-line cells printed beside them.
-
-    When a date sits halfway between two lines of description, OCR reads all three
-    as one garbled line. Giving the wrapped cells their own strip avoids that.
-    """
-    ink = pixels < _INK
-    blocks = [
-        (top, bottom) for top, bottom in _runs(ink.sum(axis=1) >= 3, 2) if bottom - top >= 6
-    ]
-    if not blocks:
-        return [_Strip(pixels, 0)]
-    line = float(np.percentile([bottom - top for top, bottom in blocks], 25))
-    strips: list[_Strip] = []
-    done = 0
-    for top, bottom in blocks:
-        if not 1.5 * line < bottom - top < 8 * line:
-            continue
-        wrapped = []
-        single_lines = 0
-        for left, right in _runs(ink[top:bottom].any(axis=0), round(0.9 * line)):
-            inked = np.flatnonzero(ink[top:bottom, left:right].any(axis=1))
-            if inked[-1] - inked[0] > 1.5 * line:
-                wrapped.append((left, right))
-            elif inked[-1] - inked[0] > 0.5 * line:
-                single_lines += 1
-        if not wrapped or not single_lines:
-            continue
-        beside, below = pixels[top:bottom].copy(), np.full_like(pixels[top:bottom], 255)
-        for left, right in wrapped:
-            below[:, left:right] = pixels[top:bottom, left:right]
-            beside[:, left:right] = 255
-        space = np.full((round(line), pixels.shape[1]), 255, dtype=np.uint8)
-        strips += [
-            _Strip(pixels[done:top], done),
-            _Strip(np.vstack([beside, space]), top),
-            _Strip(np.vstack([below, space]), top),
-        ]
-        done = bottom
-    return [*strips, _Strip(pixels[done:], done)]
-
-
-def _runs(marked: np.ndarray, largest_gap: int) -> list[tuple[int, int]]:
-    """Start and end of each marked stretch, joining those a small gap apart."""
-    places = np.flatnonzero(marked)
-    if not len(places):
-        return []
-    breaks = np.flatnonzero(np.diff(places) > largest_gap)
-    starts = [places[0], *places[breaks + 1]]
-    ends = [*places[breaks], places[-1]]
-    return [(int(start), int(end) + 1) for start, end in zip(starts, ends, strict=True)]
-
-
-_INK = 160
-_MAX_RULE_THICKNESS = 9
-# A line or two under the headings does no harm. A ruled table has far more.
-_MIN_RULE_WIDTHS = 12
-
-
-def _erase_ruled_lines(pixmap: fitz.Pixmap) -> bool:
-    """Whiten table rules, which OCR otherwise reads as part of the text."""
-    pixels = _pixels(pixmap)
-    ink = pixels < _INK
-    across = _run_lengths(ink)
-    down = _run_lengths(ink.T).T
-    shortest_rule = max(pixmap.width, pixmap.height) // 30
-    rules = ((across >= shortest_rule) & (down <= _MAX_RULE_THICKNESS)) | (
-        (down >= shortest_rule) & (across <= _MAX_RULE_THICKNESS)
-    )
-    if rules.sum() < _MIN_RULE_WIDTHS * pixmap.width:
-        return False
-    # Anti-aliased edges are paler than ink, so clear one pixel around each rule.
-    edges = rules.copy()
-    edges[1:] |= rules[:-1]
-    edges[:-1] |= rules[1:]
-    edges[:, 1:] |= rules[:, :-1]
-    edges[:, :-1] |= rules[:, 1:]
-    cleaned = np.where(edges & ~(ink & ~rules), 255, pixels).astype(np.uint8)
-    pixmap.samples_mv[:] = cleaned.tobytes()
-    return True
-
-
-def _run_lengths(ink: np.ndarray) -> np.ndarray:
-    """For every dark pixel, the length of the horizontal dark run it sits in."""
-    height, width = ink.shape
-    padded = np.zeros((height, width + 2), dtype=np.int8)
-    padded[:, 1:-1] = ink
-    steps = np.diff(padded, axis=1).ravel()
-    starts = np.flatnonzero(steps == 1)
-    ends = np.flatnonzero(steps == -1)
-    lengths = np.zeros(height * (width + 1) + 1, dtype=np.int32)
-    lengths[starts] = ends - starts
-    lengths[ends] -= ends - starts
-    return np.cumsum(lengths[:-1]).reshape(height, width + 1)[:, :width]
-
-
-def _recognise(image: _Image, deadline: float) -> tuple[OcrWord, ...]:
-    tsv = _run_tesseract(
-        image.content, _remaining_seconds(deadline), dpi=image.dpi, output="tsv"
-    )
-    return tuple(_to_page(word, image) for word in _words_from_tsv(tsv))
-
-
-def _to_page(word: OcrWord, image: _Image) -> OcrWord:
+def _to_page(word: OcrWord, scale: float, strips: Sequence[Strip]) -> OcrWord:
     """Undo moved strips and enlargement, so that every page uses one scale."""
     moved = start = 0
-    for height, top in image.strips:
-        if (word.y0 + word.y1) / 2 < start + height:
-            moved = top - start
+    for strip in strips:
+        if (word.y0 + word.y1) / 2 < start + len(strip.pixels):
+            moved = strip.top - start
             break
-        start += height
-    scale = image.enlargement
+        start += len(strip.pixels)
     return replace(
         word,
         x0=word.x0 / scale,
@@ -518,30 +429,13 @@ def _words_from_tsv(tsv: str) -> list[OcrWord]:
     return words
 
 
-def _skew_degrees(words: tuple[OcrWord, ...]) -> float:
-    """Roughly estimate tilt from how far neighbouring words drift up or down."""
-    slopes: list[float] = []
-    for left, right in pairwise(words):
-        across = right.x0 - left.x0
-        if across > 3 * (left.y1 - left.y0) and left.text[-1:].isalnum():
-            slopes.append((right.y1 - left.y1) / across)
-    if len(slopes) < 8:
-        return 0.0
-    skew = degrees(atan(median(slopes)))
-    return skew if abs(skew) <= _MAX_SKEW_DEGREES else 0.0
-
-
-def _remaining_tilt(page: fitz.Page, turn: float) -> float:
-    """Measure tilt from the picture, since a wide row needs better than half a degree.
+def _tilt_degrees(pixels: np.ndarray) -> float:
+    """Measure tilt from the picture, because words on a tilted page read as nonsense.
 
     Sliding narrow slices of the page up or down by the right slope packs the ink
     into the sharpest lines.
     """
-    zoom = 1_200 / max(page.rect.width, page.rect.height)
-    pixmap = page.get_pixmap(
-        matrix=fitz.Matrix(zoom, zoom).prerotate(turn), colorspace=fitz.csGRAY, alpha=False
-    )
-    ink = _pixels(pixmap) < _INK
+    ink = on_white_paper(pixels) < INK
     width = 16
     slices = [
         ink[:, left : left + width].sum(axis=1).astype(float)
@@ -554,11 +448,10 @@ def _remaining_tilt(page: fitz.Page, turn: float) -> float:
             profile += np.roll(piece, -round(slope * number * width))
         return float(profile @ profile)
 
-    slopes = np.linspace(-0.02, 0.02, 81)
-    scores = [sharpness(slope) for slope in slopes]
-    if max(scores) <= 1.02 * sharpness(0.0):
-        return 0.0
-    return degrees(atan(float(slopes[int(np.argmax(scores))])))
+    widest = tan(radians(_MAX_TILT_DEGREES))
+    best = max(np.linspace(-widest, widest, 97), key=sharpness)
+    best = max(best + np.linspace(-0.005, 0.005, 21), key=sharpness)
+    return degrees(atan(best)) if sharpness(best) > 1.02 * sharpness(0.0) else 0.0
 
 
 def _level_words(words: tuple[OcrWord, ...], tilt: float) -> tuple[OcrWord, ...]:

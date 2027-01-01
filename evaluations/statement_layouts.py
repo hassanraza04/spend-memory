@@ -13,7 +13,7 @@ from datetime import date, timedelta
 from io import BytesIO
 
 import fitz
-from PIL import Image, ImageFilter
+from PIL import Image, ImageChops, ImageFilter
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen.canvas import Canvas
@@ -23,6 +23,10 @@ _MERCHANTS = (
     "CITY PHARMACY", "K ELECTRIC BILL", "UBER TRIP", "AMAZON MKTPLACE", "GYM MEMBERSHIP",
     "BOOKSHOP 24", "HOME RENT", "WATER AND POWER",
 )  # fmt: skip
+_CARD_MERCHANTS = {
+    "SALARY TRANSFER": "PAYMENT THANK YOU",
+    "CASH DEPOSIT BRANCH 12": "AUTOPAY RECEIVED",
+}
 _INCOME = ("SALARY TRANSFER", "REFUND AMAZON", "CASH DEPOSIT BRANCH 12")
 
 
@@ -42,6 +46,7 @@ class Col:
     align: str = "left"
     title_align: str | None = None
     title_x: float | None = None
+    arabic: str = ""  # a second heading, or the only one when there is no title
 
 
 @dataclass(frozen=True)
@@ -60,6 +65,7 @@ class Layout:
     )
     blank: str = ""
     decimals: int = 2
+    whole_units: bool = False  # every amount is a round number, printed without cents
     newest_first: bool = False
     header_every_page: bool = True
     date_once_per_day: bool = False
@@ -68,6 +74,7 @@ class Layout:
     opening_row: str | None = None
     closing_rows: tuple[str, ...] = ()
     footer: str | None = "Page {page} of {pages}"
+    dark_heading: bool = False  # white names on a filled band
     wide: bool = False
     size: float = 9
     row_height: float = 20
@@ -96,6 +103,8 @@ def ledger(layout: Layout) -> list[Entry]:
         minor = rng.randint(3 * scale, (4_000 if income else 900) * scale)
         if layout.decimals == 3:
             minor = minor // 5 * 5
+        if layout.whole_units:
+            minor = minor // scale * scale
         minor = minor if income else -minor
         balance += minor
         entries.append(Entry(posted, description, minor, balance))
@@ -146,6 +155,7 @@ def draw_statement(layout: Layout) -> bytes:
         for start in range(0, len(entries), layout.rows_per_page)
     ]
     number = 0
+    arabic: list[tuple[int, Col, float]] = []
     previous: date | None = None
     for page_index, page in enumerate(pages):
         y = height - 45
@@ -157,6 +167,10 @@ def draw_statement(layout: Layout) -> bytes:
         if page_index == 0 or layout.header_every_page:
             canvas.setFont(layout.font.removesuffix("-Roman") + "-Bold", layout.size)
             lines = max(col.title.count("\n") + 1 for col in layout.columns)
+            if layout.dark_heading:
+                canvas.setFillGray(0.25)
+                canvas.rect(36, y - 11 * (lines - 1) - 5, width - 72, 11 * lines + 7, fill=1, stroke=0)
+                canvas.setFillGray(1)
             for col in layout.columns:
                 for line_index, title in enumerate(col.title.split("\n")):
                     _draw(
@@ -165,7 +179,14 @@ def draw_statement(layout: Layout) -> bytes:
                         col.title_align or col.align, layout.size,
                     )  # fmt: skip
             y -= 11 * (lines - 1)
+            canvas.setFillGray(0)
             canvas.setFont(layout.font, layout.size)
+            if any(col.arabic for col in layout.columns):
+                arabic += [
+                    (page_index, col, height - y + (3 if any(c.title for c in layout.columns) else -9))
+                    for col in layout.columns
+                ]
+                y -= 13
             canvas.line(36, y - 5, width - 36, y - 5)
         y -= layout.row_height
         if page_index == 0 and layout.opening_row:
@@ -200,7 +221,23 @@ def draw_statement(layout: Layout) -> bytes:
         canvas.showPage()
         previous = None
     canvas.save()
-    return output.getvalue()
+    return _add_arabic(output.getvalue(), arabic, layout.size) if arabic else output.getvalue()
+
+
+def _add_arabic(
+    document: bytes, headings: list[tuple[int, Col, float]], size: float
+) -> bytes:
+    """Draw Arabic headings with MuPDF, because ReportLab cannot join the letters."""
+    with fitz.open(stream=document, filetype="pdf") as pdf:
+        for page, col, top in headings:
+            if not col.arabic:
+                continue
+            left = col.x - {"left": 0, "right": 80, "center": 40}[col.align]
+            pdf[page].insert_htmlbox(
+                fitz.Rect(left, top, left + 80, top + 2 * size),
+                f'<p style="font-size:{size}px;margin:0;text-align:{col.align}">{col.arabic}</p>',
+            )
+        return pdf.tobytes()
 
 
 def _draw_without_one_table(layout: Layout) -> bytes:
@@ -254,7 +291,7 @@ def _draw_balance_row(
 
 def scan(
     document: bytes, *, dpi: int = 200, tilt: float = 0.0, blur: float = 0.0,
-    noise: int = 0, turn: int = 0, quality: int = 75, seed: int = 7,
+    noise: int = 0, turn: int = 0, quality: int = 75, seed: int = 7, shadow: float = 0.0,
 ) -> bytes:  # fmt: skip
     """Replace each page with a picture of itself, as a scanner or phone would."""
     generator = random.Random(seed)
@@ -265,6 +302,10 @@ def scan(
             image = Image.frombytes("L", (pixmap.width, pixmap.height), pixmap.samples)
             if tilt:
                 image = image.rotate(tilt, expand=True, fillcolor=255, resample=Image.BICUBIC)
+            if shadow:
+                shade = Image.linear_gradient("L").rotate(90).resize(image.size)
+                shade = shade.point(lambda value: round(255 - shadow * value))
+                image = ImageChops.multiply(image, shade)
             if blur:
                 image = image.filter(ImageFilter.GaussianBlur(blur))
             if noise:
@@ -563,6 +604,78 @@ THIRD_LAYOUTS: tuple[Layout, ...] = (
 )  # fmt: skip
 
 
+def _whole(minor: int) -> str:
+    return f"{minor // 100:,}"
+
+
+# Column names and order as publicly described for banks in Pakistan and the UAE: the
+# extra columns come from a guide by Allied Bank, and the Arabic ones from write-ups on
+# reading UAE statements. The page design, the names and the figures are made up.
+REGIONAL_LAYOUTS: tuple[Layout, ...] = (
+    Layout(
+        "channel and beneficiary columns, whole rupees",
+        (Col("date", "Posting\nDate", 30), Col("value_date", "Value\nDate", 95),
+         Col("description", "Particulars", 160), Col("channel", "EFT Type /\nChannel", 300),
+         Col("name", "Originator /\nBeneficiary Name", 385), Col("bank", "Originator /\nBeneficiary Bank", 485),
+         Col("debit", "Debit (Dr)", 650, "right"), Col("credit", "Credit (Cr)", 720, "right"),
+         Col("balance", "Balance", 800, "right")),
+        "PKR", "%d-%b-%Y",
+        ("Statement of Account", "Account No: 0010012345670018  Currency: PKR",
+         "Statement period 15 December 2025 to 15 February 2026"),
+        money=_whole, whole_units=True, wide=True, size=8, opening_row="Opening Balance",
+        closing_rows=("Closing Balance",),
+        extra={"channel": lambda entry, number: ("1LINK IBFT", "POS", "RAAST", "ATM")[number % 4],
+               "name": lambda entry, number: ("M IMRAN", "", "SANA TRADERS", "")[number % 4],
+               "bank": lambda entry, number: ("OTHER BANK", "", "HBL", "")[number % 4]},
+    ),
+    Layout(
+        "names in English above Arabic",
+        (Col("date", "Posting Date", 40, arabic="تاريخ القيد"), Col("value_date", "Value Date", 110, arabic="تاريخ القيمة"),
+         Col("description", "Description", 180, arabic="الوصف"),
+         Col("debit", "Debit (AED)", 400, "right", arabic="مدين"), Col("credit", "Credit (AED)", 475, "right", arabic="دائن"),
+         Col("balance", "Balance (AED)", 560, "right", arabic="الرصيد")),
+        "AED", "%d/%m/%Y", ("Account Statement", "IBAN AE070331234567890123456", "Statement period 15/12/2025 to 15/02/2026"),
+        wrap="below", row_height=26, size=8, grid=True,
+    ),
+    Layout(
+        "mirrored columns with names in English and Arabic",
+        (Col("balance", "Balance", 110, "right", arabic="الرصيد"), Col("credit", "Credit", 190, "right", arabic="دائن"),
+         Col("debit", "Debit", 270, "right", arabic="مدين"), Col("description", "Description", 300, arabic="البيان"),
+         Col("date", "Date", 500, arabic="التاريخ")),
+        "AED", "%d/%m/%Y", ("Statement of Account", "Account No 1012345678901", "Currency: AED"),
+    ),
+    Layout(
+        "names in Arabic only",
+        (Col("date", "", 40, arabic="التاريخ"), Col("description", "", 130, arabic="البيان"),
+         Col("debit", "", 380, "right", arabic="مدين"), Col("credit", "", 460, "right", arabic="دائن"),
+         Col("balance", "", 555, "right", arabic="الرصيد")),
+        "AED", "%d/%m/%Y", ("Statement of Account", "Account No 1012345678901", "Currency: AED"),
+    ),
+    Layout(
+        "card with a foreign amount and Arabic names",
+        (Col("date", "Transaction Date", 40, arabic="تاريخ المعاملة"), Col("posting", "Posting Date", 125, arabic="تاريخ القيد"),
+         Col("description", "Description", 200, arabic="الوصف"),
+         Col("foreign", "Foreign Currency\nAmount", 430, "right"), Col("amount", "Amount (AED)", 550, "right", arabic="المبلغ")),
+        "AED", "%d/%m/%Y",
+        ("Credit Card Statement", "Card Number 4444 XXXX XXXX 1234", "Minimum Payment Due 150.00", "Statement Date 15/02/2026"),
+        signed=lambda minor, money: money(abs(minor)) + (" CR" if minor > 0 else ""), merchants=_CARD_MERCHANTS,
+        extra={"posting": lambda entry, number: (entry.posted + timedelta(days=1)).strftime("%d/%m/%Y"),
+               "foreign": lambda entry, number: "USD 12.50" if number % 4 == 0 else ""},
+    ),
+    Layout(
+        "branch code and cheque number, balance marked Cr",
+        (Col("date", "Date", 40), Col("branch", "Br. Code", 100), Col("description", "Transaction Particulars", 150),
+         Col("ref", "Chq/Inst No", 320), Col("debit", "Debit", 430, "right"), Col("credit", "Credit", 490, "right"),
+         Col("balance", "Balance", 565, "right")),
+        "PKR", "%d/%m/%Y", ("ACCOUNT STATEMENT", "IBAN PK36SCBL0000001123456702", "From 15/12/2025 To 15/02/2026"),
+        balance=lambda minor, money: money(abs(minor)) + (" Cr" if minor >= 0 else " Dr"), size=7.5,
+        row_height=15, rows_per_page=40, count=50, opening_row="B/F", font="Times-Roman",
+        extra={"branch": lambda entry, number: f"0{number % 7 + 101}",
+               "ref": lambda entry, number: str(44810000 + number) if number % 5 == 0 else ""},
+    ),
+)  # fmt: skip
+
+
 _DATE_FORMATS = (
     "%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y", "%d/%m/%y", "%d-%b-%Y", "%d-%b-%y", "%d %b %Y",
     "%d %B %Y", "%Y-%m-%d", "%Y/%m/%d", "%b %d, %Y", "%d%b%Y", "%a %d %b %Y", "%d %b", "%m/%d/%Y",
@@ -594,10 +707,6 @@ _CURRENCY_LINES = {
 
 
 KINDS = ("running balance", "no balance", "credit card", "currency not named")
-_CARD_MERCHANTS = {
-    "SALARY TRANSFER": "PAYMENT THANK YOU",
-    "CASH DEPOSIT BRANCH 12": "AUTOPAY RECEIVED",
-}
 
 
 def layout_of_kind(seed: int, kind: str) -> Layout:

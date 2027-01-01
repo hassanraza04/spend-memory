@@ -95,18 +95,18 @@ More detail: [architecture](docs/architecture.md), [data model](docs/data-model.
 
 ## Accuracy
 
-There is no accuracy figure for real statements. These results come from randomly drawn, made-up layouts, produced by the same generator used while building the reader. Each text PDF figure covers 300 statements (4,789 rows), and each scan figure covers 40 statements (658 rows).
+There is no accuracy figure for real statements. These results come from randomly drawn, made-up layouts, produced by the same generator used while building the reader. Each text PDF figure covers 300 statements (4,907 rows), and each scan figure covers 40 statements (648 rows).
 
 Rows read exactly right, counting date, signed amount and currency. Percentages are rounded down.
 
-| Statement type | Text PDF | Clean scan | Tilted scan | Poor scan |
-| --- | ---: | ---: | ---: | ---: |
-| Account with a running balance | 100% | 95.4% | 98.0% | 87.0% |
-| Account without a balance column | 100% | 86.3% | 89.9% | 83.8% |
-| Credit card without a balance column | 99.5% | 93.9% | 93.6% | 77.5% |
-| Account that does not name its currency | 100% | 91.3% | 95.5% | 89.3% |
+| Statement type | Text PDF | Clean scan | Tilted scan | Poor scan | Phone photo |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Account with a running balance | 100% | 99.8% | 100% | 98.4% | 99.5% |
+| Account without a balance column | 100% | 99.3% | 99.8% | 97.8% | 99.3% |
+| Credit card without a balance column | 99.4% | 98.4% | 98.6% | 95.5% | 94.9% |
+| Account that does not name its currency | 100% | 100% | 100% | 97.5% | 99.5% |
 
-Rows from refused statements count as not read. Scans can also go wrong without a warning. The worst single test of 658 rows had 5 wrong rows that were not flagged, and the worst for missing rows lost 15. The text PDF tests had no lost rows and no unflagged wrong rows. The [coverage report](evaluations/artifacts/STATEMENT_COVERAGE.md) has every count, the limits and the commands to measure it again.
+Rows from refused statements count as not read. Scans can still go wrong without a warning. Over all 10,368 scanned rows, 1 was wrong and not flagged, and 3 were missing. The text PDF tests had no lost rows and no unflagged wrong rows. The [coverage report](evaluations/artifacts/STATEMENT_COVERAGE.md) has every count, the limits and the commands to measure it again.
 
 Merchant matching, recurring payments, duplicates and search have only small hand-written checks of 3 to 5 records. The [evaluation report](evaluations/artifacts/REPORT.md) lists them. They catch regressions and do not measure accuracy.
 

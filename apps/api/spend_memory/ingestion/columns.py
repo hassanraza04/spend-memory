@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 
 from spend_memory.ingestion.values import CURRENCIES, currency_from_token
@@ -43,6 +44,7 @@ _WORDS = {
     "debits": "debit", "credits": "credit", "withdrawals": "withdrawal",
     "withdrawl": "withdrawal", "wdl": "withdrawal", "deposits": "deposit",
     "dep": "deposit", "charges": "charge", "receipts": "receipt", "dr": "dr", "cr": "cr",
+    "dor": "dr",  # how a scanned Dr can read
     "curr": "currency", "ccy": "currency", "acct": "account", "acc": "account",
     "sr": "serial", "sno": "serial", "posted": "posting", "post": "posting",
     "amounts": "amount", "lodgements": "lodgement", "fees": "fee",
@@ -98,12 +100,41 @@ _NAMES = {
 }
 
 
+# Gulf banks that print no English names. Both spellings of "the" and of alef occur.
+_ARABIC_NAMES = {
+    DATE: "تاريخ|تاريخ المعاملة|تاريخ العملية|تاريخ القيد",
+    VALUE_DATE: "تاريخ القيمة|تاريخ الاستحقاق",
+    DESCRIPTION: "البيان|الوصف|التفاصيل|تفاصيل المعاملة|وصف المعاملة|تفاصيل العملية",
+    REFERENCE: "المرجع|رقم المرجع|رقم الشيك",
+    DEBIT: "مدين|المدين|سحب|السحوبات|مبلغ السحب|خصم",
+    CREDIT: "دائن|الدائن|ايداع|الايداعات|مبلغ الايداع|اضافة",
+    AMOUNT: "المبلغ|قيمة المعاملة|مبلغ المعاملة",
+    BALANCE: "الرصيد|رصيد|الرصيد الجاري",
+    CURRENCY: "العملة",
+}
+
+
+def _arabic(text: str) -> str:
+    """Reduce joined letter shapes and spelling variants to plain letters."""
+    letters = re.sub(r"[^\u0620-\u064a ]", "", unicodedata.normalize("NFKC", text))
+    letters = letters.translate(str.maketrans("أإآىة", "ااايه"))
+    return " ".join(word.removeprefix("ال") for word in letters.split())
+
+
 def _reduce(name: str) -> str:
     return " ".join(_WORDS.get(word, word) for word in name.split())
 
 
 VOCABULARY: dict[str, str] = {
     _reduce(name): role for role, names in _NAMES.items() for name in names.split("|")
+}
+# Some PDFs lose the l of the joined "al", and some store Arabic words back to front.
+VOCABULARY |= {
+    spelling: role
+    for role, names in _ARABIC_NAMES.items()
+    for name in names.split("|")
+    for plain in [_arabic(name)]
+    for spelling in (plain, f"ا{plain}", plain[::-1], f"ال{plain}"[::-1])
 }
 LONGEST_NAME = max(len(name.split()) for name in VOCABULARY)
 
@@ -142,6 +173,8 @@ def column_role(text: str, *, is_whole_cell: bool = False) -> str | None:
     name = normalize_name(text)
     bare = re.sub(r"\s+", " ", _UNIT.sub(" ", name)).strip()
     role = VOCABULARY.get(name) or VOCABULARY.get(bare)
+    if role is None and not bare:
+        role = VOCABULARY.get(_arabic(text))
     if role is None and is_whole_cell and bare and set(bare.split()) <= _HEADER_WORDS:
         roles = [role for pattern, role in _KEYWORDS if re.search(pattern, bare)]
         if DEBIT in roles and CREDIT in roles:

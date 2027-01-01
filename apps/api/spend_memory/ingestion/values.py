@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from collections import Counter
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
@@ -217,8 +218,18 @@ def looks_like_date(text: str) -> bool:
     return any(_possible(parts) for parts in _matches(text))
 
 
+def date_parts(text: str) -> tuple[str, ...] | None:
+    """What a date says, whichever way it is punctuated, or None if it is not a date."""
+    for parts in _matches(text):
+        if _possible(parts):
+            named = (parts.get(key) or "" for key in ("first", "second", "day", "month", "year"))
+            return tuple(value.lower()[:4 if value.isdigit() else 3].lstrip("0") for value in named)
+    return None
+
+
 def clean_scanned_date(text: str) -> str:
-    """Repair a day whose zero was read as the letter O, or as both."""
+    """Drop specks read as points, and repair a zero read as the letter O, or as both."""
+    text = text.strip(" .,:;'|")
     return re.sub(r"\A[OoQ0]+(?=\d)", "0", text) if re.match(r"[OoQ]", text) else text
 
 
@@ -266,6 +277,12 @@ _MONTH_YEAR = re.compile(rf"(?<!\d )(?<!\d)\b{_MONTH}[ ,\-]+(?P<year>20\d{{2}})\
 # "From June 2027 your statement will be paperless" does not date the statement.
 _FROM_DATE = re.compile(rf"\bfrom\W+(?:\d|{_MONTH}\b)", re.IGNORECASE)
 _SAME_STATEMENT = timedelta(days=60)
+# What follows the first date of a period whose last date was misread by OCR.
+_OPEN_PERIOD = re.compile(
+    rf"\A\W*(?:to|until|till|through|[-–—])\s*"
+    rf"(?:(?:\S{{1,4}}[ /.\-]+)?{_MONTH}\b|\S{{1,3}}[/.\-]\S{{1,3}}[/.\-]\S{{2,4}})",
+    re.IGNORECASE,
+)
 
 
 def _month_ends(line: str) -> list[date]:
@@ -281,8 +298,14 @@ class DateReader:
     """Resolve day/month order and missing years from the whole statement."""
 
     def __init__(
-        self, texts: Iterable[str], *, context: str = "", currency: str | None = None
+        self,
+        texts: Iterable[str],
+        *,
+        context: str = "",
+        currency: str | None = None,
+        scanned: bool = False,
     ) -> None:
+        self._scanned = scanned
         rows = [parts for text in texts for parts in _matches(text)]
         printed = [
             parts
@@ -301,10 +324,15 @@ class DateReader:
     ) -> tuple[date | None, bool]:
         """Date the statement, and say whether its printed dates leave the year open."""
         in_rows = [value for parts in rows if (value := _build(parts, self._order, None))]
+        # "03 Jan" beside "24 HOUR GYM" reads as a date in 2024, among rows without a year.
+        self._has_stray_years = 0 < 2 * len(in_rows) < len(rows)
+        if self._has_stray_years:
+            in_rows = []
         if in_rows:
             return max(in_rows), False
         periods: list[date] = []
         others: list[date] = []
+        is_end_missing = has_whole_period = False
         above = ""
         for line in context.splitlines():
             found = [
@@ -323,6 +351,10 @@ class DateReader:
             above = line
             if not found:
                 continue
+            if is_range and not _OTHER_DATE.search(line):
+                has_whole_period = True
+            if self._scanned and len(found) == 1 and _OPEN_PERIOD.search(_DATES_IN_TEXT.split(line)[-1]):
+                is_end_missing = True
             if len(found) == 1 and _FROM_DATE.search(line):
                 names_statement = False
             if (is_range or names_statement) and not _OTHER_DATE.search(line):
@@ -330,7 +362,7 @@ class DateReader:
             else:
                 others.extend(found)
         if periods:
-            return max(periods), max(periods) - min(periods) > _SAME_STATEMENT
+            return max(periods), is_end_missing and not has_whole_period or max(periods) - min(periods) > _SAME_STATEMENT
         return max(others, default=None), True
 
     def is_doubtful(self, text: str) -> bool:
@@ -338,6 +370,7 @@ class DateReader:
         return any(
             self.assumed_order and parts.get("first")
             or self._is_year_doubtful and not parts.get("year")
+            or self._has_stray_years and parts.get("year")
             for parts in _matches(text)
         )
 
@@ -385,6 +418,61 @@ class DateReader:
                 return "dmy"
         self.assumed_order = True
         return "mdy" if currency == "USD" else "dmy"
+
+
+def out_of_order(days: Sequence[date | None]) -> set[int]:
+    """Rows whose date breaks a run that is otherwise in order, oldest or newest first.
+
+    Where leaving out either of two rows would restore the order, both are returned.
+    Deposits listed before withdrawals start the order again, which is no break.
+    """
+    known = [(index, day.toordinal()) for index, day in enumerate(days) if day]
+    found = min(
+        (
+            set() if _starts_again(ordered) else _breaks(ordered)
+            for way in (1, -1)
+            for ordered in [[(index, way * day) for index, day in known]]
+        ),
+        key=len,
+    )
+    return found if len(found) * 5 <= len(known) else set()
+
+
+def _starts_again(days: Sequence[tuple[int, int]]) -> bool:
+    """Whether these are two ordered lists. One misread date overlaps only one neighbour."""
+    drops = [place for place in range(1, len(days)) if days[place][1] < days[place - 1][1]]
+    if len(drops) != 1:
+        return False
+    first, second = days[: drops[0]], days[drops[0] :]
+    return (
+        sum(day > second[0][1] for _, day in first) > 1
+        and sum(day < first[-1][1] for _, day in second) > 1
+    )
+
+
+def _breaks(days: Sequence[tuple[int, int]]) -> set[int]:
+    """Rows that are not in every longest ordered run."""
+    before = _run_sizes([day for _, day in days])
+    after = _run_sizes([-day for _, day in reversed(days)])[::-1]
+    longest = max(before, default=0)
+    places = Counter(
+        size for size, rest in zip(before, after, strict=True) if size + rest - 1 == longest
+    )
+    return {
+        index
+        for (index, _), size, rest in zip(days, before, after, strict=True)
+        if size + rest - 1 < longest or places[size] > 1
+    }
+
+
+def _run_sizes(days: Sequence[int]) -> list[int]:
+    """For every day, the size of the longest ordered run that ends with it."""
+    sizes, last = [], []
+    for day in days:
+        place = bisect_right(last, day)
+        last[place : place + 1] = [day]
+        sizes.append(place + 1)
+    return sizes
 
 
 def _chronological_span(rows: list[dict[str, str | None]], order: str) -> int | None:
