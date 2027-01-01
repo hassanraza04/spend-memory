@@ -2,43 +2,59 @@
 
 How many statement layouts the importer reads, measured on made-up statements. No real bank statement was used, so these numbers do not show that any particular bank works.
 
-Each layout is drawn at random: column names, order and spacing, date and number formats, fonts, page breaks, wrapped descriptions, ruled lines and balance style. The same layouts are then drawn without a balance column, as credit cards, and without naming a currency. These layouts were measured once, after the last change to the reader.
+Each layout is drawn at random: column names, order and spacing, date and number formats, fonts, page breaks, wrapped descriptions, ruled lines and balance style. The same layouts are then drawn without a balance column, as credit cards, and without naming a currency. The random layouts were new to the reader. Their first run found one heading that text PDFs misread. That was fixed and everything was measured again, and no scan figure changed.
 
 ### Accounts with a running balance
 
 | Input | Statements | Fully read | Refused | Rows exactly right | Rows lost | Rows held for review | Wrong rows not flagged |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Text PDF | 300 | 300 | 0 | 4,789 of 4,789 (100%) | 0 | 0 | 0 |
-| Clean scan, 200 dpi | 40 | 35 | 1 | 628 of 658 (95.4%) | 3 | 48 | 0 |
-| Scan tilted by 1.5 degrees | 40 | 36 | 0 | 645 of 658 (98.0%) | 3 | 31 | 0 |
-| Poor scan, 150 dpi, blurred and noisy | 40 | 24 | 4 | 573 of 658 (87.0%) | 8 | 81 | 0 |
+| Text PDF | 300 | 300 | 0 | 4,907 of 4,907 (100%) | 0 | 1 | 0 |
+| Clean scan, 200 dpi | 40 | 39 | 0 | 647 of 648 (99.8%) | 0 | 6 | 0 |
+| Scan tilted by 1.5 degrees | 40 | 40 | 0 | 648 of 648 (100%) | 0 | 6 | 0 |
+| Poor scan, 150 dpi, blurred and noisy | 40 | 36 | 0 | 638 of 648 (98.4%) | 0 | 52 | 0 |
+| Phone photo, tilted, with a shadow | 40 | 38 | 0 | 645 of 648 (99.5%) | 0 | 21 | 0 |
 
 ### Accounts without a balance column
 
 | Input | Statements | Fully read | Refused | Rows exactly right | Rows lost | Rows held for review | Wrong rows not flagged |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Text PDF | 300 | 300 | 0 | 4,789 of 4,789 (100%) | 0 | 12 | 0 |
-| Clean scan, 200 dpi | 40 | 30 | 4 | 568 of 658 (86.3%) | 1 | 27 | 1 |
-| Scan tilted by 1.5 degrees | 40 | 28 | 2 | 592 of 658 (89.9%) | 7 | 30 | 2 |
-| Poor scan, 150 dpi, blurred and noisy | 40 | 22 | 3 | 552 of 658 (83.8%) | 9 | 93 | 5 |
+| Text PDF | 300 | 300 | 0 | 4,907 of 4,907 (100%) | 0 | 37 | 0 |
+| Clean scan, 200 dpi | 40 | 38 | 0 | 644 of 648 (99.3%) | 0 | 20 | 0 |
+| Scan tilted by 1.5 degrees | 40 | 39 | 0 | 647 of 648 (99.8%) | 0 | 21 | 0 |
+| Poor scan, 150 dpi, blurred and noisy | 40 | 31 | 0 | 634 of 648 (97.8%) | 2 | 60 | 1 |
+| Phone photo, tilted, with a shadow | 40 | 36 | 0 | 644 of 648 (99.3%) | 0 | 54 | 0 |
 
 ### Credit cards, without a balance column
 
 | Input | Statements | Fully read | Refused | Rows exactly right | Rows lost | Rows held for review | Wrong rows not flagged |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Text PDF | 300 | 299 | 1 | 4,768 of 4,789 (99.5%) | 0 | 111 | 0 |
-| Clean scan, 200 dpi | 40 | 31 | 1 | 618 of 658 (93.9%) | 8 | 17 | 2 |
-| Scan tilted by 1.5 degrees | 40 | 31 | 1 | 616 of 658 (93.6%) | 4 | 27 | 1 |
-| Poor scan, 150 dpi, blurred and noisy | 40 | 16 | 4 | 510 of 658 (77.5%) | 13 | 82 | 3 |
+| Text PDF | 300 | 298 | 2 | 4,879 of 4,907 (99.4%) | 0 | 102 | 0 |
+| Clean scan, 200 dpi | 40 | 37 | 1 | 638 of 648 (98.4%) | 0 | 18 | 0 |
+| Scan tilted by 1.5 degrees | 40 | 38 | 1 | 639 of 648 (98.6%) | 0 | 15 | 0 |
+| Poor scan, 150 dpi, blurred and noisy | 40 | 28 | 1 | 619 of 648 (95.5%) | 1 | 62 | 0 |
+| Phone photo, tilted, with a shadow | 40 | 35 | 2 | 615 of 648 (94.9%) | 0 | 11 | 0 |
 
 ### Accounts that do not name their currency
 
 | Input | Statements | Fully read | Refused | Rows exactly right | Rows lost | Rows held for review | Wrong rows not flagged |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Text PDF | 300 | 300 | 0 | 4,789 of 4,789 (100%) | 0 | 0 | 0 |
-| Clean scan, 200 dpi | 40 | 35 | 3 | 601 of 658 (91.3%) | 1 | 27 | 0 |
-| Scan tilted by 1.5 degrees | 40 | 37 | 1 | 629 of 658 (95.5%) | 1 | 32 | 0 |
-| Poor scan, 150 dpi, blurred and noisy | 40 | 26 | 2 | 588 of 658 (89.3%) | 15 | 81 | 1 |
+| Text PDF | 300 | 300 | 0 | 4,907 of 4,907 (100%) | 0 | 1 | 0 |
+| Clean scan, 200 dpi | 40 | 40 | 0 | 648 of 648 (100%) | 0 | 3 | 0 |
+| Scan tilted by 1.5 degrees | 40 | 40 | 0 | 648 of 648 (100%) | 0 | 5 | 0 |
+| Poor scan, 150 dpi, blurred and noisy | 40 | 32 | 0 | 632 of 648 (97.5%) | 0 | 55 | 0 |
+| Phone photo, tilted, with a shadow | 40 | 38 | 0 | 645 of 648 (99.5%) | 0 | 20 | 0 |
+
+### Layouts described for banks in Pakistan and the UAE
+
+Six fixed layouts with column names and order taken from public descriptions, such as a guide by Allied Bank. They include Arabic names, mirrored columns and amounts in whole rupees. The reader was built while looking at these six, so the table shows that they work and does not predict how others will do.
+
+| Input | Statements | Fully read | Refused | Rows exactly right | Rows lost | Rows held for review | Wrong rows not flagged |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Text PDF | 6 | 6 | 0 | 180 of 180 (100%) | 0 | 0 | 0 |
+| Clean scan, 200 dpi | 6 | 5 | 0 | 179 of 180 (99.4%) | 0 | 1 | 0 |
+| Scan tilted by 1.5 degrees | 6 | 6 | 0 | 180 of 180 (100%) | 0 | 0 | 0 |
+| Poor scan, 150 dpi, blurred and noisy | 6 | 6 | 0 | 180 of 180 (100%) | 0 | 5 | 0 |
+| Phone photo, tilted, with a shadow | 6 | 6 | 0 | 180 of 180 (100%) | 0 | 0 | 0 |
 
 How to read the columns:
 
@@ -51,7 +67,9 @@ How to read the columns:
 ## Limits
 
 - The layouts come from the same generator that was used while building the reader. It draws tidy tables, so a real bank can still print something it has never met.
-- A running balance is the strongest check. Without one, a digit that OCR misreads as another digit cannot be noticed.
+- A running balance is the strongest check. Without one, every date and amount on a scan is read up to four times and held when the readings disagree. A digit that is misread the same way each time still cannot be noticed.
+- Scans of Arabic column names are not read, because only English OCR is installed. Such a scan needs a running balance, which shows what each column is.
+- A scan of 40 dense pages took about two minutes on four cores, and OCR stops after two and a half. A slower computer may refuse a scan that long.
 - The currency in the last table was supplied after the importer asked for it, as the import screen does.
 - The generator cannot draw amounts or columns in a second currency, adverts that name another currency, summary lines such as a credit limit below the rows, or a stray date as the only clue to the year. Those have tests, but these figures say nothing about them. Nor do they cover bank CSV exports.
 - Screenshots and lists from banking apps that have no table are not supported. They are refused with a reason.
@@ -62,9 +80,9 @@ These two commands gave the figures above. The first one fills the text PDF rows
 
 ```sh
 PYTHONPATH=apps/api:. uv run python -m evaluations.statement_coverage \
-  --first-seed 30000 --layouts 300 --conditions "text PDF" --output text.json
+  --first-seed 70000 --layouts 300 --conditions "text PDF" --output text.json
 PYTHONPATH=apps/api:. uv run python -m evaluations.statement_coverage \
-  --first-seed 30000 --layouts 40 --conditions "clean scan" "tilted scan" "poor scan" --output scans.json
+  --first-seed 70000 --layouts 40 --conditions "clean scan" "tilted scan" "poor scan" "phone photo" --output scans.json
 ```
 
 Use a new `--first-seed` after changing the reader. [statement_coverage.json](statement_coverage.json) holds both reports and lists every statement that was not fully read.
