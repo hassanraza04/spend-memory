@@ -8,11 +8,12 @@ It is a portfolio project, not a production financial service. Statements are pa
 
 ## What it does
 
-- Imports supported CSV and PDF statements, including password-protected PDFs.
-- Checks each import against running balances or known control totals. Only reconciled transactions count towards totals.
+- Imports statements from PDFs, scans and bank CSV exports, including password-protected PDFs.
+- Uses the running balance to check amounts and signs.
+- Holds doubtful entries for review, with the reason. They stay out of totals until you accept them, and any decision can be moved back.
 - Searches by description, account, category, amount, date and currency.
 - Groups merchants and people, and lets you correct names and categories.
-- Flags recurring payments, possible duplicates and unusual spending for review.
+- Flags recurring payments, possible duplicates and unusual spending.
 - Compares two months and lists the transactions behind the change.
 - Exports the current view as CSV.
 
@@ -20,21 +21,33 @@ It is a portfolio project, not a production financial service. Statements are pa
 | --- | --- |
 | ![Activity list](docs/images/activity.png) | ![Source evidence for one transaction](docs/images/source-evidence.png) |
 
-All screenshots use the synthetic demo data in this repository.
+This made-up statement prints a wrong balance, so its entries wait for a decision:
+
+![Entries held for review, with one already accepted](docs/images/needs-review.png)
+
+All screenshots use made-up data.
 
 ## Supported statements
 
-| Source | Format | Currency | Status |
-| --- | --- | --- | --- |
-| UBL account statement | PDF with selectable text | PKR | Supported for one layout: `DATE`, `PARTICULARS`, `DEBIT`, `CREDIT`, `BALANCE` headers on every page. Tested with generated statements. |
-| Spend Memory CSV | CSV with the [documented columns](sample_data/DATASET.md#canonical-csv-format) | AED, PKR | Supported |
-| Synthetic AED statement | PDF | AED | Demo fixture only |
-| Synthetic PKR statement | PDF | PKR | Demo fixture only |
-| Other banks' PDFs | PDF | Any | Not supported yet |
-| Other banks' CSV exports | CSV | Any | Not supported yet |
-| Scanned statements | Image-only PDF | Any | Not supported yet. OCR currently runs only on one demo fixture. |
+Import works by layout, not by bank. **No real bank statement has been tested**, so this table does not promise that a particular bank works.
 
-An imported statement also needs an account number and a balance column that adds up. Without them the import can succeed but its transactions stay out of the activity view.
+| Input | Support |
+| --- | --- |
+| Text PDF with a transaction table | Yes, with or without a running balance. Common column names, date formats and number formats are recognised. |
+| Scanned PDF with a transaction table | Yes, through local OCR, in English. Expect some misread, held or missing rows. |
+| Credit card statement with a transaction table | Yes |
+| Bank CSV export | Yes, with common column names and any delimiter. Tested, but not part of the accuracy figures. |
+| Spend Memory CSV | Yes, in the [documented format](sample_data/DATASET.md#canonical-csv-format) |
+| Statement that does not name its currency | Yes. The app asks you to choose one. |
+| Screenshots and app lists without a table | No |
+
+Files can be up to 20 MB, and scans up to 40 pages. A statement that cannot be read is refused with a reason.
+
+Know these limits before relying on a total:
+
+- On a scan without a balance column, a misread digit can go unnoticed and rows can be lost.
+- The amount in the oldest row is not checked unless the statement prints an earlier balance.
+- One balance that does not add up holds every entry in that statement.
 
 [Adding a parser](docs/adding-a-parser.md) explains how to support another layout.
 
@@ -59,8 +72,11 @@ flowchart LR
   file["CSV or PDF"] --> checks["File checks"]
   checks --> worker["Isolated parser process"]
   worker --> raw["Raw rows in DuckDB"]
-  raw --> dbt["dbt reconciliation"]
+  raw --> dbt["Balance and quality checks in dbt"]
   dbt --> trusted["Trusted transactions"]
+  dbt --> held["Held for review"]
+  held -->|accepted| trusted
+  held --> api
   trusted --> enrich["Merchant, recurring and duplicate rules"]
   trusted --> api["FastAPI"]
   enrich --> api
@@ -78,23 +94,20 @@ More detail: [architecture](docs/architecture.md), [data model](docs/data-model.
 
 ## Accuracy
 
-There is no accuracy figure for real bank statements. The [evaluation report](evaluations/artifacts/REPORT.md) uses made-up data only, and each score should be read with its sample size.
+There is no accuracy figure for real statements. These results come from randomly drawn, made-up layouts, produced by the same generator used while building the reader. Each text PDF figure covers 300 statements (4,789 rows), and each scan figure covers 40 statements (658 rows).
 
-| Check | Sample | Result |
-| --- | --- | --- |
-| Statement extraction | 864 generated transactions in 3 files, in layouts the parsers were written for | All fields and amounts match |
-| Merchant matching | 4 hand-written descriptors | All match |
-| Recurring payments | 1 monthly series of 3 payments | Found |
-| Duplicates | 1 duplicate pair among 3 payments | Found |
-| Search | 50 queries over 5 transactions | All return the expected result |
+Rows read exactly right, counting date, signed amount and currency:
 
-These checks catch regressions. They do not predict how well the app reads a new bank's statement. OCR accuracy is not measured.
+| Statement type | Text PDF | Clean scan | Tilted scan | Poor scan |
+| --- | ---: | ---: | ---: | ---: |
+| Account with a running balance | 100% | 95.4% | 98.0% | 87.0% |
+| Account without a balance column | 100% | 86.3% | 89.9% | 83.8% |
+| Credit card without a balance column | 99.5% | 93.9% | 93.6% | 77.5% |
+| Account that does not name its currency | 100% | 91.3% | 95.5% | 89.3% |
 
-Regenerate the report with:
+Rows from refused statements count as not read. On scans, some errors are not flagged: up to 5 wrong rows and 15 lost rows in a single test of 658. The text PDF tests had no lost rows and no unflagged wrong rows. The [coverage report](evaluations/artifacts/STATEMENT_COVERAGE.md) has every count, the limits and the commands to measure it again.
 
-```sh
-PYTHONPATH=apps/api:. uv run python -m evaluations.generate --output evaluations/artifacts
-```
+Merchant matching, recurring payments, duplicates and search have only small hand-written checks of 3 to 5 records. The [evaluation report](evaluations/artifacts/REPORT.md) lists them. They catch regressions and do not measure accuracy.
 
 ## Development
 
@@ -113,10 +126,10 @@ make e2e     # browser tests with synthetic data
 ```
 
 ```text
-apps/api/      API, parsers, storage and tests
+apps/api/      API, statement readers, storage and tests
 apps/web/      web interface and browser tests
 analytics/     dbt models and reconciliation tests
-evaluations/   evaluation script and report
+evaluations/   evaluation scripts and reports
 sample_data/   synthetic statements and expected results
 docs/          design and privacy notes
 ```
