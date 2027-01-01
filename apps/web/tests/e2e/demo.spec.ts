@@ -9,14 +9,17 @@ test("explores the synthetic demo with source evidence and an individual categor
   await page.getByRole("link", { name: "All activity" }).click();
 
   await page.getByLabel("Search activity").fill("METRO MART MARKET");
+  const searched = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/search"));
   await page.getByRole("button", { name: "Apply filters" }).click();
+  expect((await searched).ok()).toBe(true);
+  await expect(page.getByRole("region", { name: "Result summary" })).toBeVisible();
   const rows = page.getByRole("row", { name: /MetroMart/ });
   await expect(rows.first()).toBeVisible();
   await expect(rows.first()).not.toContainText("METRO MART MARKET");
   const sourcePanel = page.getByRole("complementary", { name: "Source evidence" });
   const statementText = sourcePanel.getByText("Statement text", { exact: true }).locator("..");
   await rows.first().click();
-  await expect(statementText).toHaveText(/Statement text\s*METROMART POS/);
+  await expect(statementText).toHaveText(/Statement text\s*METRO MART MARKET/);
   await page.getByRole("button", { name: "Close source evidence" }).click();
 
   await page.getByLabel("Group MetroMart").first().check();
