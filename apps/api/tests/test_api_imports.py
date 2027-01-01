@@ -2,6 +2,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID
 
+import fitz
 from app.main import create_app
 from fastapi.testclient import TestClient
 from spend_memory.api.dependencies import (
@@ -130,6 +131,27 @@ def test_safe_csv_import_and_duplicate_retry_use_the_local_ingress(tmp_path: Pat
     assert first.json()["was_already_imported"] is False
     assert retry.json()["was_already_imported"] is True
     assert retry.json()["document_id"] == first.json()["document_id"]
+
+
+def test_import_explains_an_unrecognised_pdf(tmp_path: Path) -> None:
+    client = TestClient(create_app(tmp_path / "spend-memory.duckdb", tmp_path / "data"))
+    with fitz.open() as pdf:
+        pdf.new_page().insert_text((50, 50), "Statement from an unknown bank")
+        document = pdf.tobytes()
+
+    response = client.post(
+        "/api/v1/imports",
+        files={"file": ("statement.pdf", document, "application/pdf")},
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "error": {
+            "code": "unsupported",
+            "message": "This statement layout is not supported yet.",
+            "details": [],
+        }
+    }
 
 
 def test_import_rejects_oversized_document_with_safe_error(tmp_path: Path) -> None:
