@@ -1,7 +1,10 @@
+const zeroDecimal = new Set(["JPY", "KRW", "VND", "CLP", "ISK", "UGX", "XAF", "XOF"]);
+const threeDecimal = new Set(["KWD", "BHD", "OMR", "JOD", "TND"]);
+
 export function formatMoney(amountMinor: number, currency: string): string {
-  // ICU currently marks PKR as a zero-decimal currency even though statements
-  // and the local data model both use paisa minor units.
-  const fractionDigits = currency === "PKR" ? 2 : new Intl.NumberFormat(undefined, { style: "currency", currency }).resolvedOptions().maximumFractionDigits ?? 0;
+  // ICU drops the decimals of some currencies that statements still print, such
+  // as PKR, so the digits here match the minor units the importer stores.
+  const fractionDigits = zeroDecimal.has(currency) ? 0 : threeDecimal.has(currency) ? 3 : 2;
   const formatter = new Intl.NumberFormat(undefined, {
     style: "currency",
     currency,

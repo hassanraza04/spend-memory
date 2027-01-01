@@ -51,8 +51,37 @@ class MerchantResolver:
         self.repository = repository
 
     def resolve(self, transaction: TrustedTransaction) -> MerchantMatch:
-        normalized = normalize_descriptor(transaction.normalized_description)
-        exact = self.repository.find_confirmed_alias(normalized)
+        return self.resolve_all([transaction])[transaction.raw_transaction_id]
+
+    def resolve_all(
+        self, transactions: Iterable[TrustedTransaction]
+    ) -> dict[UUID, MerchantMatch]:
+        known = _KnownMerchants(self.repository)
+        matches: dict[tuple[str, str], MerchantMatch] = {}
+        resolved: dict[UUID, MerchantMatch] = {}
+        for transaction in transactions:
+            key = normalize_descriptor(transaction.normalized_description), transaction.currency
+            if key not in matches:
+                matches[key] = known.match(*key)
+            resolved[transaction.raw_transaction_id] = matches[key]
+        return resolved
+
+
+class _KnownMerchants:
+    """Confirmed merchants read once, so a large import is not a query per row."""
+
+    def __init__(self, repository: EnrichmentRepository) -> None:
+        self.aliases = repository.confirmed_aliases()
+        self.currencies = repository.confirmed_merchant_currencies()
+        candidates = repository.confirmed_merchant_candidates()
+        self.weights = _tfidf_weights([alias for _, alias in candidates])
+        self.candidates = [
+            (merchant, alias, _weighted_trigrams(alias, self.weights))
+            for merchant, alias in candidates
+        ]
+
+    def match(self, normalized: str, currency: str) -> MerchantMatch:
+        exact = self.aliases.get(normalized)
         if exact is not None:
             return MerchantMatch(
                 exact.merchant_id,
@@ -62,18 +91,13 @@ class MerchantResolver:
                 "confirmed_alias",
                 {"normalized_descriptor": normalized},
             )
-
-        candidates = self.repository.confirmed_merchant_candidates()
-        if not candidates:
+        if not self.candidates:
             return _unresolved(normalized)
-        documents = [alias for _, alias in candidates]
-        weights = _tfidf_weights(documents)
-        query = _weighted_trigrams(normalized, weights)
-        currencies = self.repository.confirmed_merchant_currencies()
+        query = _weighted_trigrams(normalized, self.weights)
         best: tuple[Merchant, str, float, float, bool] | None = None
-        for merchant, alias in candidates:
-            text_score = _cosine(query, _weighted_trigrams(alias, weights))
-            currency_compatible = (merchant.merchant_id, transaction.currency) in currencies
+        for merchant, alias, alias_trigrams in self.candidates:
+            text_score = _cosine(query, alias_trigrams)
+            currency_compatible = (merchant.merchant_id, currency) in self.currencies
             score = min(1.0, text_score + (_CURRENCY_BONUS if currency_compatible else 0.0))
             if best is None or score > best[2]:
                 best = merchant, alias, score, text_score, currency_compatible

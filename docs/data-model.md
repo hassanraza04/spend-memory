@@ -25,7 +25,9 @@ The original document and raw row are never changed to fit a model or user corre
 
 ## Trusted analytics
 
-dbt reads the active raw import runs and creates `analytics.mart_transactions`. This is the sole product-facing transaction relation. It contains canonical date, currency, non-negative integer `amount_minor`, debit or credit direction, source identity, and reconciled status.
+dbt reads the active raw import runs and creates `analytics.mart_transactions`. This is the only relation that totals and analysis read. It contains canonical date, currency, non-negative integer `amount_minor`, debit or credit direction, source identity, and whether the row was verified by its statement or accepted by the user.
+
+`analytics.mart_unverified_transactions` holds the remaining rows with the reason each one could not be verified. `transaction_reviews` stores the accept or dismiss decision for a raw transaction. A decision never changes the raw row.
 
 Amounts are not mixed across currencies. A net amount is derived deterministically from amount and direction. The browser formats it but does not calculate it.
 
@@ -46,7 +48,7 @@ Recurring candidates store a generation, cadence, date window, amount range, con
 
 1. A local statement becomes a source document and one import run.
 2. The parser emits raw rows with source evidence.
-3. dbt reconciles and derives trusted rows.
+3. The analytics views check balances and split verified rows from held rows.
 4. Local enrichment adds annotations and candidates.
 5. The interface reads trusted data plus annotations. It can always show the raw source evidence behind a result.
 

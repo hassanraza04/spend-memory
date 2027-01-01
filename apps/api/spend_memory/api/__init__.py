@@ -14,6 +14,7 @@ from spend_memory.api.routes.local_data import router as local_data_router
 from spend_memory.api.routes.monthly_insights import router as monthly_insights_router
 from spend_memory.api.routes.search import router as search_router
 from spend_memory.api.routes.transactions import router as transactions_router
+from spend_memory.api.routes.verification import router as verification_router
 
 router = APIRouter(
     prefix="/api/v1",
@@ -33,6 +34,7 @@ def health() -> HealthResponse:
 router.include_router(imports_router)
 router.include_router(balances_router)
 router.include_router(transactions_router)
+router.include_router(verification_router)
 router.include_router(search_router)
 router.include_router(lenses_router)
 router.include_router(monthly_insights_router)

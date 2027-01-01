@@ -32,9 +32,6 @@ models:
       - name: currency
         tests:
           - not_null
-          - accepted_values:
-              arguments:
-                values: [AED, PKR]
       - name: direction
         tests:
           - not_null
@@ -83,9 +80,6 @@ models:
       - name: currency
         tests:
           - not_null
-          - accepted_values:
-              arguments:
-                values: [AED, PKR]
       - name: period_start
         tests: [not_null]
       - name: direction
@@ -102,9 +96,6 @@ models:
       - name: currency
         tests:
           - not_null
-          - accepted_values:
-              arguments:
-                values: [AED, PKR]
       - name: category_label
         tests: [not_null]
 
@@ -119,9 +110,6 @@ models:
       - name: currency
         tests:
           - not_null
-          - accepted_values:
-              arguments:
-                values: [AED, PKR]
       - name: period_start
         tests: [not_null]
       - name: previous_period_start
@@ -132,3 +120,19 @@ models:
           - accepted_values:
               arguments:
                 values: [debit, credit]
+
+  - name: mart_unverified_transactions
+    description: Rows kept out of trusted totals until a person accepts them.
+    columns:
+      - name: raw_transaction_id
+        tests: [not_null, unique]
+      - name: verification_reason
+        tests: [not_null]
+      - name: can_accept
+        tests: [not_null]
+
+  - name: mart_reviewed_transactions
+    description: Held rows a person has accepted or dismissed.
+    columns:
+      - name: raw_transaction_id
+        tests: [not_null, unique]

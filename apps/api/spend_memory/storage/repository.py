@@ -19,9 +19,15 @@ import duckdb
 import fitz
 
 from spend_memory.ingestion.base import ParsedRawTransaction
+from spend_memory.ingestion.delimited import decode_text
 from spend_memory.ingestion.resource_limits import (
     ResourceLimits,
     apply_resource_limits,
+)
+from spend_memory.storage.database import (
+    database_write_lock,
+    insert_rows,
+    open_database,
 )
 
 
@@ -55,10 +61,12 @@ class ImportLimits:
     max_pdf_objects: int = 50_000
     max_pdf_page_width_points: float = 14_400
     max_pdf_page_height_points: float = 14_400
-    pdf_preflight_timeout_seconds: float = 2.0
-    parser_timeout_seconds: float = 20.0
+    pdf_preflight_timeout_seconds: float = 5.0
+    # Long enough to read a scanned statement of several dozen pages. The web
+    # proxy has to wait longer than this: see proxyTimeout in next.config.ts.
+    parser_timeout_seconds: float = 180.0
     max_parsed_transactions: int = 10_000
-    parser_cpu_limit_seconds: int = 25
+    parser_cpu_limit_seconds: int = 180
     parser_address_space_bytes: int = 1_500 * 1024 * 1024
     parser_max_open_files: int = 64
 
@@ -71,11 +79,29 @@ class ImportLimits:
         )
 
 
+_RAW_FIELDS = (
+    "date_text",
+    "description_text",
+    "amount_text",
+    "normalized_amount_text",
+    "normalized_date_text",
+    "currency_text",
+    "source_page",
+    "source_row",
+    "source_text",
+    "extraction_method",
+    "raw_account_identity",
+    "raw_account_reference",
+    "raw_balance_text",
+    "extraction_confidence",
+)
+
+# Parsers that were removed, whose stored imports are kept as they are.
+_RETIRED_PARSER_IDS = frozenset({"ubl-account-statement-pdf"})
+
 DEFAULT_IMPORT_LIMITS = ImportLimits()
 _IMPORT_GATES = WeakValueDictionary()
 _IMPORT_GATES_LOCK = Lock()
-_DATABASE_GATES = WeakValueDictionary()
-_DATABASE_GATES_LOCK = Lock()
 
 
 @contextmanager
@@ -87,31 +113,6 @@ def _import_gate(key: tuple[str, str, str]) -> Iterator[None]:
             _IMPORT_GATES[key] = gate
     with gate:
         yield
-
-
-@contextmanager
-def database_write_lock(database_path: Path) -> Iterator[None]:
-    """Serialize every DuckDB writer in this process and across local workers."""
-    resolved_database_path = database_path.resolve()
-    gate_key = str(resolved_database_path)
-    with _DATABASE_GATES_LOCK:
-        gate = _DATABASE_GATES.get(gate_key)
-        if gate is None:
-            gate = Lock()
-            _DATABASE_GATES[gate_key] = gate
-
-    resolved_database_path.parent.mkdir(parents=True, exist_ok=True)
-    lock_path = resolved_database_path.with_name(
-        f".{resolved_database_path.name}.write.lock"
-    )
-    with gate:
-        lock_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
-        try:
-            fcntl.flock(lock_fd, fcntl.LOCK_EX)
-            yield
-        finally:
-            fcntl.flock(lock_fd, fcntl.LOCK_UN)
-            os.close(lock_fd)
 
 
 @contextmanager
@@ -198,10 +199,13 @@ def apply_migrations(
     database_path.parent.mkdir(parents=True, exist_ok=True)
     storage_directory = Path(__file__).parent
     migration_directory = migration_directory or storage_directory / "migrations"
+    migration_paths = sorted(migration_directory.glob("*.sql"))
+    if {path.stem for path in migration_paths} <= _applied_migrations(database_path):
+        return
 
     with (
         database_write_lock(database_path),
-        duckdb.connect(str(database_path)) as connection,
+        open_database(database_path, create=True) as connection,
     ):
         connection.execute("BEGIN TRANSACTION")
         try:
@@ -214,7 +218,7 @@ def apply_migrations(
                     "SELECT version FROM storage_migrations"
                 ).fetchall()
             }
-            for migration_path in sorted(migration_directory.glob("*.sql")):
+            for migration_path in migration_paths:
                 if migration_path.stem in applied:
                     continue
                 connection.execute(migration_path.read_text(encoding="utf-8"))
@@ -226,6 +230,15 @@ def apply_migrations(
         except BaseException:
             connection.execute("ROLLBACK")
             raise
+
+
+def _applied_migrations(database_path: Path) -> set[str]:
+    try:
+        with open_database(database_path) as connection:
+            rows = connection.execute("SELECT version FROM storage_migrations").fetchall()
+    except duckdb.CatalogException:
+        return set()
+    return {version for (version,) in rows}
 
 
 class ImportRepository:
@@ -304,50 +317,43 @@ class ImportRepository:
             _import_gate(import_key),
             _document_file_lock(self.data_directory.resolve(), document_sha256),
         ):
-            with (
-                database_write_lock(self.database_path),
-                duckdb.connect(str(self.database_path)) as connection,
-            ):
-                existing = connection.execute(
-                    """
-                    SELECT d.document_id, r.run_id,
-                           (SELECT count(*)
-                            FROM raw_transactions t
-                            WHERE t.import_run_id = r.run_id)
-                    FROM source_documents d
-                    JOIN import_runs r ON r.document_id = d.document_id
-                    WHERE d.sha256_hex = ?
-                      AND r.parser_id = ?
-                      AND r.parser_version = ?
-                    """,
-                    [document_sha256, parser_id, parser_version],
-                ).fetchone()
-            if existing is None:
-                return None
-            try:
-                self._ensure_document_file(
-                    document=document,
-                    document_sha256=document_sha256,
-                    final_path=final_path,
-                )
-            except Exception:  # noqa: BLE001
-                self._record_error(
-                    document_sha256=document_sha256,
-                    filename=filename,
-                    declared_mime_type=declared_mime_type,
-                    parser_id=parser_id,
-                    parser_version=parser_version,
-                    code="storage_failed",
-                )
-                raise ImportRepositoryError("storage_failed") from None
-            return ImportResult(
-                document_id=existing[0],
-                run_id=existing[1],
-                transaction_count=existing[2],
-                was_already_imported=True,
+            return self._reuse_existing_run(
+                document=document,
+                filename=filename,
+                declared_mime_type=declared_mime_type,
                 parser_id=parser_id,
                 parser_version=parser_version,
+                document_sha256=document_sha256,
+                final_path=final_path,
             )
+
+    def find_retired_parser_import(
+        self, *, document: bytes, filename: str, declared_mime_type: str
+    ) -> ImportResult | None:
+        """Return the active run of a parser that no longer exists.
+
+        Reading the file again would give its rows new ids and drop the
+        corrections the user made to the stored ones.
+        """
+        with open_database(self.database_path) as connection:
+            run = connection.execute(
+                """
+                SELECT r.parser_id, r.parser_version
+                FROM source_documents d
+                JOIN import_runs r ON r.document_id = d.document_id AND r.is_active
+                WHERE d.sha256_hex = ?
+                """,
+                [sha256(document).hexdigest()],
+            ).fetchone()
+        if run is None or run[0] not in _RETIRED_PARSER_IDS:
+            return None
+        return self.find_existing_import(
+            document=document,
+            filename=filename,
+            declared_mime_type=declared_mime_type,
+            parser_id=run[0],
+            parser_version=run[1],
+        )
 
     def record_isolated_parse_error(
         self,
@@ -355,8 +361,8 @@ class ImportRepository:
         document: bytes,
         filename: str,
         declared_mime_type: str,
-        parser_id: str,
-        parser_version: str,
+        parser_id: str | None,
+        parser_version: str | None,
         code: str,
     ) -> None:
         """Record a safe error returned by the isolated parser worker."""
@@ -440,7 +446,7 @@ class ImportRepository:
         """Mark a synthetic document after it passes the normal safe ingress."""
         with (
             database_write_lock(self.database_path),
-            duckdb.connect(str(self.database_path)) as connection,
+            open_database(self.database_path) as connection,
         ):
             connection.execute(
                 "UPDATE source_documents SET is_demo = true WHERE document_id = ?",
@@ -448,7 +454,7 @@ class ImportRepository:
             )
 
     def inspect_document(self, document_id: UUID) -> ImportInspection | None:
-        with duckdb.connect(str(self.database_path), read_only=True) as connection:
+        with open_database(self.database_path) as connection:
             row = connection.execute(
                 """
                 SELECT documents.document_id, runs.run_id, documents.original_filename,
@@ -467,7 +473,7 @@ class ImportRepository:
     def read_document_for_reprocess(
         self, document_id: UUID
     ) -> tuple[bytes, str, str] | None:
-        with duckdb.connect(str(self.database_path), read_only=True) as connection:
+        with open_database(self.database_path) as connection:
             row = connection.execute(
                 """
                 SELECT storage_filename, sha256_hex, original_filename, mime_type
@@ -489,6 +495,77 @@ class ImportRepository:
             raise ImportRepositoryError("storage_failed")
         return document, filename, mime_type
 
+    def _reuse_existing_run(
+        self,
+        *,
+        document: bytes,
+        filename: str,
+        declared_mime_type: str,
+        parser_id: str,
+        parser_version: str,
+        document_sha256: str,
+        final_path: Path,
+    ) -> ImportResult | None:
+        """Return an exact stored run, and make it the document's active one."""
+        with (
+            database_write_lock(self.database_path),
+            open_database(self.database_path) as connection,
+        ):
+            existing = connection.execute(
+                """
+                SELECT d.document_id, r.run_id, r.is_active,
+                       (SELECT count(*)
+                        FROM raw_transactions t
+                        WHERE t.import_run_id = r.run_id)
+                FROM source_documents d
+                JOIN import_runs r ON r.document_id = d.document_id
+                WHERE d.sha256_hex = ?
+                  AND r.parser_id = ?
+                  AND r.parser_version = ?
+                """,
+                [document_sha256, parser_id, parser_version],
+            ).fetchone()
+        if existing is None:
+            return None
+        document_id, run_id, is_active, transaction_count = existing
+        try:
+            self._ensure_document_file(
+                document=document,
+                document_sha256=document_sha256,
+                final_path=final_path,
+            )
+            if not is_active:
+                self._activate_run(document_id, run_id)
+        except Exception:  # noqa: BLE001
+            self._record_error(
+                document_sha256=document_sha256,
+                filename=filename,
+                declared_mime_type=declared_mime_type,
+                parser_id=parser_id,
+                parser_version=parser_version,
+                code="storage_failed",
+            )
+            raise ImportRepositoryError("storage_failed") from None
+        return ImportResult(
+            document_id=document_id,
+            run_id=run_id,
+            transaction_count=transaction_count,
+            was_already_imported=True,
+            parser_id=parser_id,
+            parser_version=parser_version,
+        )
+
+    def _activate_run(self, document_id: UUID, run_id: UUID) -> None:
+        with (
+            database_write_lock(self.database_path),
+            open_database(self.database_path) as connection,
+        ):
+            # One statement, so the document always has exactly one active run.
+            connection.execute(
+                "UPDATE import_runs SET is_active = (run_id = ?) WHERE document_id = ?",
+                [run_id, document_id],
+            )
+
     def _import_validated_document(
         self,
         *,
@@ -502,49 +579,17 @@ class ImportRepository:
         storage_filename: str,
         final_path: Path,
     ) -> ImportResult:
-        with (
-            database_write_lock(self.database_path),
-            duckdb.connect(str(self.database_path)) as connection,
-        ):
-            existing = connection.execute(
-                """
-                SELECT d.document_id, r.run_id,
-                       (SELECT count(*)
-                        FROM raw_transactions t
-                        WHERE t.import_run_id = r.run_id)
-                FROM source_documents d
-                JOIN import_runs r ON r.document_id = d.document_id
-                WHERE d.sha256_hex = ?
-                  AND r.parser_id = ?
-                  AND r.parser_version = ?
-                """,
-                [document_sha256, parser_id, parser_version],
-            ).fetchone()
+        existing = self._reuse_existing_run(
+            document=document,
+            filename=filename,
+            declared_mime_type=declared_mime_type,
+            parser_id=parser_id,
+            parser_version=parser_version,
+            document_sha256=document_sha256,
+            final_path=final_path,
+        )
         if existing is not None:
-            try:
-                self._ensure_document_file(
-                    document=document,
-                    document_sha256=document_sha256,
-                    final_path=final_path,
-                )
-            except Exception:  # noqa: BLE001
-                self._record_error(
-                    document_sha256=document_sha256,
-                    filename=filename,
-                    declared_mime_type=declared_mime_type,
-                    parser_id=parser_id,
-                    parser_version=parser_version,
-                    code="storage_failed",
-                )
-                raise ImportRepositoryError("storage_failed") from None
-            return ImportResult(
-                document_id=existing[0],
-                run_id=existing[1],
-                transaction_count=existing[2],
-                was_already_imported=True,
-                parser_id=parser_id,
-                parser_version=parser_version,
-            )
+            return existing
 
         document_id = uuid4()
         run_id = uuid4()
@@ -565,7 +610,7 @@ class ImportRepository:
         try:
             with (
                 database_write_lock(self.database_path),
-                duckdb.connect(str(self.database_path)) as connection,
+                open_database(self.database_path) as connection,
             ):
                 connection.execute("BEGIN TRANSACTION")
                 try:
@@ -628,48 +673,20 @@ class ImportRepository:
                         """,
                         [document_id, run_id],
                     )
-                    for source_ordinal, transaction in enumerate(transactions, start=1):
-                        connection.execute(
-                            """
-                            INSERT INTO raw_transactions (
-                                raw_transaction_id,
-                                import_run_id,
-                                source_ordinal,
-                                date_text,
-                                description_text,
-                                amount_text,
-                                normalized_amount_text,
-                                currency_text,
-                                source_page,
-                                source_row,
-                                source_text,
-                                extraction_method,
-                                raw_account_identity,
-                                raw_account_reference,
-                                raw_balance_text,
-                                extraction_confidence
-                            )
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                            """,
+                    insert_rows(
+                        connection,
+                        "raw_transactions",
+                        ("raw_transaction_id", "import_run_id", "source_ordinal", *_RAW_FIELDS),
+                        [
                             [
                                 uuid4(),
                                 run_id,
                                 source_ordinal,
-                                transaction.date_text,
-                                transaction.description_text,
-                                transaction.amount_text,
-                                transaction.normalized_amount_text,
-                                transaction.currency_text,
-                                transaction.source_page,
-                                transaction.source_row,
-                                transaction.source_text,
-                                transaction.extraction_method,
-                                transaction.raw_account_identity,
-                                transaction.raw_account_reference,
-                                transaction.raw_balance_text,
-                                transaction.extraction_confidence,
-                            ],
-                        )
+                                *(getattr(transaction, field) for field in _RAW_FIELDS),
+                            ]
+                            for source_ordinal, transaction in enumerate(transactions, start=1)
+                        ],
+                    )
 
                     if not _file_has_sha256(final_path, document_sha256):
                         remove_final_file_on_failure = existing_document is None
@@ -742,13 +759,13 @@ class ImportRepository:
         document_sha256: str,
         filename: str,
         declared_mime_type: str,
-        parser_id: str,
-        parser_version: str,
+        parser_id: str | None,
+        parser_version: str | None,
         code: str,
     ) -> None:
         with (
             database_write_lock(self.database_path),
-            duckdb.connect(str(self.database_path)) as connection,
+            open_database(self.database_path) as connection,
         ):
             connection.execute(
                 """
@@ -824,13 +841,7 @@ def _extension_for(mime_type: str) -> str:
 
 
 def _is_text_document(document: bytes) -> bool:
-    try:
-        text = document.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return False
-    return not any(
-        ord(character) < 32 and character not in "\t\r\n" for character in text
-    )
+    return decode_text(document) is not None
 
 
 def _file_has_sha256(path: Path, expected_sha256: str) -> bool:

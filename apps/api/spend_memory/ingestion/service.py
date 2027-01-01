@@ -4,11 +4,32 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from spend_memory.ingestion.registry import ParserRegistry, StatementParserError
+from spend_memory.ingestion.values import CURRENCIES
 from spend_memory.storage.repository import (
     ImportRepository,
     ImportRepositoryError,
     ImportResult,
 )
+
+# Browsers label a CSV by whichever program opens it, so these say nothing.
+_VAGUE_MIME_TYPES = frozenset(
+    {
+        "",
+        "application/csv",
+        "application/octet-stream",
+        "application/vnd.ms-excel",
+        "text/plain",
+        "text/x-csv",
+    }
+)
+
+
+def _statement_mime_type(filename: str, declared_mime_type: str) -> str:
+    if declared_mime_type in _VAGUE_MIME_TYPES:
+        for extension, mime_type in ((".csv", "text/csv"), (".pdf", "application/pdf")):
+            if filename.lower().endswith(extension):
+                return mime_type
+    return declared_mime_type
 
 
 @dataclass(frozen=True)
@@ -30,15 +51,19 @@ class IngestionService:
         filename: str,
         declared_mime_type: str,
         password: str | None = None,
+        currency: str | None = None,
         parser_id: str | None = None,
         parser_version: str | None = None,
     ) -> ImportResult:
+        declared_mime_type = _statement_mime_type(filename, declared_mime_type)
         self.repository.validate_document(
             document=document,
             filename=filename,
             declared_mime_type=declared_mime_type,
             password=password,
         )
+        if currency is not None and currency not in CURRENCIES:
+            raise ImportRepositoryError("unknown_currency")
         if (parser_id is None) != (parser_version is None):
             raise ImportRepositoryError("invalid_parser_identity")
         if parser_id is not None and parser_version is not None:
@@ -49,10 +74,19 @@ class IngestionService:
                 parser_id=parser_id,
                 parser_version=parser_version,
             )
-            if existing is not None:
-                return existing
+        else:
+            existing = self.repository.find_retired_parser_import(
+                document=document,
+                filename=filename,
+                declared_mime_type=declared_mime_type,
+            )
+        if existing is not None:
+            return existing
+        registry = (
+            self.parser_registry.with_currency(currency) if currency else self.parser_registry
+        )
         try:
-            parser = self.parser_registry.select_isolated(
+            parser = registry.select_isolated(
                 document,
                 filename,
                 password=password,
@@ -63,6 +97,14 @@ class IngestionService:
                 worker_max_open_files=self.repository.limits.parser_max_open_files,
             )
         except StatementParserError as error:
+            self.repository.record_isolated_parse_error(
+                document=document,
+                filename=filename,
+                declared_mime_type=declared_mime_type,
+                parser_id=None,
+                parser_version=None,
+                code=error.code.value,
+            )
             raise ImportRepositoryError(error.code.value) from None
         try:
             if (
@@ -93,7 +135,11 @@ class IngestionService:
             parser.close()
 
     def reprocess_document(
-        self, document_id: UUID, *, password: str | None = None
+        self,
+        document_id: UUID,
+        *,
+        password: str | None = None,
+        currency: str | None = None,
     ) -> ImportResult:
         stored = self.repository.read_document_for_reprocess(document_id)
         if stored is None:
@@ -104,6 +150,7 @@ class IngestionService:
             filename=filename,
             declared_mime_type=mime_type,
             password=password,
+            currency=currency,
         )
 
     def inspect_document(self, document_id: UUID):

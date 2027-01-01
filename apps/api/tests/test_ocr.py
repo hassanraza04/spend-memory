@@ -252,6 +252,13 @@ def test_tesseract_timeout_is_mapped_to_a_safe_error(monkeypatch) -> None:
     assert "SENSITIVE" not in str(caught.value)
 
 
+def test_a_missing_tesseract_is_told_apart_from_a_failed_run() -> None:
+    with pytest.raises(OcrError) as caught:
+        _run_tesseract(b"png bytes", timeout_seconds=2.5, executable="no-such-tesseract")
+
+    assert caught.value.code is OcrErrorCode.NOT_INSTALLED
+
+
 def test_tesseract_failure_is_safe_and_invocation_uses_an_argument_list(monkeypatch) -> None:
     invocation: dict[str, object] = {}
 

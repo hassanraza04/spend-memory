@@ -263,7 +263,7 @@ def _encrypted_pdf() -> bytes:
         (
             b"valid text",
             "statement.csv",
-            "application/octet-stream",
+            "image/png",
             1024,
             "unsupported_mime_type",
         ),

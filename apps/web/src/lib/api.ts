@@ -48,6 +48,7 @@ export type Transaction = {
   category: string | null;
   counterparty: string | null;
   state: string;
+  verification?: "verified" | "accepted";
   source: {
     document: string;
     ordinal: number;
@@ -57,6 +58,37 @@ export type Transaction = {
     extraction_confidence: number;
   };
 };
+
+export type HeldReason = "invalid_date" | "missing_description" | "unsupported_currency" | "invalid_amount" | "balance_mismatch" | "statement_balance_mismatch" | "statement_total_mismatch" | "uncertain_reading" | "missing_account" | "missing_balance" | "single_transaction" | "no_running_balance";
+export type HeldStatement = { import_run_id: string; document: string; transaction_count: number; acceptable_count: number; reasons: { reason: HeldReason; transaction_count: number }[] };
+export type ReviewedStatement = { import_run_id: string; document: string; accepted_count: number; dismissed_count: number };
+export type HeldRecord = { hasImports: boolean; statements: HeldStatement[]; reviewed: ReviewedStatement[] };
+export type HeldTransaction = {
+  transaction_id: string;
+  import_run_id: string;
+  document: string;
+  source_ordinal: number;
+  source_page: number | null;
+  source_row: number | null;
+  source_text: string | null;
+  date_text: string;
+  description: string;
+  amount_text: string;
+  currency_text: string | null;
+  balance_text: string | null;
+  transaction_date: string | null;
+  account: string;
+  currency: string | null;
+  amount_minor: number | null;
+  direction: Direction | null;
+  reason: HeldReason;
+  can_accept: boolean;
+  expected_balance_minor: number | null;
+  printed_balance_minor: number | null;
+};
+export type ReviewedTransaction = Pick<HeldTransaction, "transaction_id" | "import_run_id" | "document" | "date_text" | "description" | "amount_text" | "transaction_date" | "currency" | "amount_minor" | "direction"> & { decision: "accepted" | "dismissed" };
+export type ReviewDecision = "accepted" | "dismissed" | "pending";
+export type ReviewSelection = { transaction_ids: string[] } | { import_run_id: string };
 
 export type Page<T> = { items: T[]; limit: number; offset: number; total: number };
 export type TransactionScope = Record<string, string | undefined>;
@@ -92,10 +124,11 @@ export class ApiClient {
     this.baseUrl = baseUrl;
   }
 
-  async importStatement(file: File, password?: string): Promise<ImportResult> {
+  async importStatement(file: File, password?: string, currency?: string): Promise<ImportResult> {
     const body = new FormData();
     body.set("file", file);
     if (password) body.set("password", password);
+    if (currency) body.set("currency", currency);
     return this.request<ImportResult>("/imports", { method: "POST", body });
   }
 
@@ -117,6 +150,23 @@ export class ApiClient {
 
   async listExcludedTransactions(scope: TransactionScope = {}): Promise<Page<Transaction>> {
     return this.request<Page<Transaction>>(`/excluded-transactions${query(scope)}`);
+  }
+
+  async getHeldRecord(): Promise<HeldRecord> {
+    const result = await this.request<{ has_imports?: boolean; statements?: HeldStatement[]; reviewed?: ReviewedStatement[] }>("/unverified-statements");
+    return { hasImports: result.has_imports === true, statements: result.statements ?? [], reviewed: result.reviewed ?? [] };
+  }
+
+  async listReviewedTransactions(scope: TransactionScope = {}): Promise<Page<ReviewedTransaction>> {
+    return this.request<Page<ReviewedTransaction>>(`/reviewed-transactions${query(scope)}`);
+  }
+
+  async listUnverifiedTransactions(scope: TransactionScope = {}): Promise<Page<HeldTransaction>> {
+    return this.request<Page<HeldTransaction>>(`/unverified-transactions${query(scope)}`);
+  }
+
+  async reviewTransactions(decision: ReviewDecision, selection: ReviewSelection): Promise<{ transaction_ids: string[] }> {
+    return this.request<{ transaction_ids: string[] }>("/transaction-reviews", json("POST", { decision, ...selection }));
   }
 
   async getBalances(scope: TransactionScope = {}): Promise<Balances> {

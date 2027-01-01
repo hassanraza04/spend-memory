@@ -4,22 +4,26 @@ from pathlib import Path
 from shutil import rmtree
 from typing import Annotated
 
-import duckdb
 from fastapi import Depends, Request
 
 from spend_memory.enrichment.models import SearchQuery
 from spend_memory.enrichment.normalization import normalize_descriptor
 from spend_memory.enrichment.repository import EnrichmentRepository
+from spend_memory.ingestion.parsers.bank_csv import BankCsvParser
 from spend_memory.ingestion.parsers.canonical_csv import CanonicalCsvParser
+from spend_memory.ingestion.parsers.statement_pdf import StatementTablePdfParser
 from spend_memory.ingestion.parsers.synthetic_pdf_a import SyntheticAedTabularPdfParser
 from spend_memory.ingestion.parsers.synthetic_pdf_b import SyntheticPkrCompactPdfParser
-from spend_memory.ingestion.parsers.ubl_account_statement import (
-    UblAccountStatementParser,
-)
 from spend_memory.ingestion.registry import ParserRegistry
 from spend_memory.ingestion.service import IngestionService
 from spend_memory.local_refresh import LocalWorkspaceRefresh
-from spend_memory.storage.repository import ImportRepository, database_write_lock
+from spend_memory.storage.database import (
+    exclusive_database,
+    open_database,
+    workspace_job,
+)
+from spend_memory.storage.repository import ImportRepository
+from spend_memory.verification import VerificationRepository
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,8 +39,12 @@ class LocalDataService:
         self.refresh = refresh or LocalWorkspaceRefresh(settings.database_path)
 
     def reset_demo(self) -> None:
+        with workspace_job(self.settings.database_path):
+            self._reset_demo()
+
+    def _reset_demo(self) -> None:
         if self.settings.database_path.exists():
-            with duckdb.connect(str(self.settings.database_path), read_only=True) as connection:
+            with open_database(self.settings.database_path) as connection:
                 non_demo_import = connection.execute(
                     "SELECT 1 FROM source_documents WHERE coalesce(is_demo, false) = false LIMIT 1",
                 ).fetchone()
@@ -63,7 +71,7 @@ class LocalDataService:
         root = _safe_local_path(self.settings.app_data_root, self.settings.app_data_root)
         data_directory = _safe_local_path(self.settings.data_directory, root)
         database_path = _safe_local_path(self.settings.database_path, root)
-        with database_write_lock(database_path):
+        with workspace_job(database_path), exclusive_database(database_path):
             if data_directory == root:
                 raise ValueError("unsafe_local_data_path")
             if data_directory.exists():
@@ -99,7 +107,8 @@ def get_ingestion_service(
                 CanonicalCsvParser(),
                 SyntheticAedTabularPdfParser(),
                 SyntheticPkrCompactPdfParser(),
-                UblAccountStatementParser(),
+                StatementTablePdfParser(),
+                BankCsvParser(),
             ]
         ),
     )
@@ -109,6 +118,12 @@ def get_enrichment_repository(
     settings: Annotated[LocalSettings, Depends(get_local_settings)],
 ) -> EnrichmentRepository:
     return EnrichmentRepository(settings.database_path)
+
+
+def get_verification_repository(
+    settings: Annotated[LocalSettings, Depends(get_local_settings)],
+) -> VerificationRepository:
+    return VerificationRepository(settings.database_path)
 
 
 def get_local_workspace_refresh(
@@ -142,7 +157,7 @@ def _safe_local_path(path: Path, root: Path) -> Path:
 
 
 def _seed_demo_enrichment(repository: EnrichmentRepository) -> None:
-    with duckdb.connect(str(repository.database_path), read_only=True) as connection:
+    with open_database(repository.database_path) as connection:
         transactions = connection.execute(
             "SELECT raw_transaction_id, description_text FROM raw_transactions"
         ).fetchall()

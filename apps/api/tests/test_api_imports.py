@@ -3,12 +3,14 @@ from types import SimpleNamespace
 from uuid import UUID
 
 import fitz
+import pytest
 from app.main import create_app
 from fastapi.testclient import TestClient
 from spend_memory.api.dependencies import (
     get_ingestion_service,
     get_local_workspace_refresh,
 )
+from spend_memory.ingestion.registry import ParserErrorCode
 from spend_memory.local_refresh import LocalRefreshError
 from spend_memory.storage.repository import ImportRepositoryError, ImportResult
 
@@ -147,8 +149,9 @@ def test_import_explains_an_unrecognised_pdf(tmp_path: Path) -> None:
     assert response.status_code == 422
     assert response.json() == {
         "error": {
-            "code": "unsupported",
-            "message": "This statement layout is not supported yet.",
+            "code": "no_transaction_table",
+            "message": "We could not find a transaction table with a date and amount "
+            "column in this file.",
             "details": [],
         }
     }
@@ -168,6 +171,31 @@ def test_import_rejects_oversized_document_with_safe_error(tmp_path: Path) -> No
             "details": [],
         }
     }
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        *(code.value for code in ParserErrorCode),
+        "invalid_pdf",
+        "pdf_page_limit",
+        "pdf_object_limit",
+        "pdf_page_dimensions",
+        "pdf_preflight_timeout",
+    ],
+)
+def test_every_reading_failure_has_its_own_message(tmp_path: Path, code: str) -> None:
+    class _Failing(_Imports):
+        def import_document(self, **kwargs: object) -> ImportResult:
+            raise ImportRepositoryError(code)
+
+    response = _client(tmp_path, _Failing()).post(
+        "/api/v1/imports",
+        files={"file": ("statement.csv", b"date", "text/csv")},
+    )
+
+    assert response.json()["error"]["code"] == code
+    assert response.json()["error"]["message"] != "The document could not be imported."
 
 
 def test_import_hides_local_refresh_failures(tmp_path: Path) -> None:

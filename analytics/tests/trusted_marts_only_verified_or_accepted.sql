@@ -4,5 +4,7 @@ left join {{ ref('int_import_reconciliation') }} as reconciliation
   on transactions.import_run_id = reconciliation.import_run_id
   and transactions.account_identity = reconciliation.account_identity
   and transactions.currency = reconciliation.currency
-where reconciliation.reconciliation_status is null
-  or reconciliation.reconciliation_status <> 'reconciled'
+left join {{ source('spend_memory', 'transaction_reviews') }} as review
+  on transactions.raw_transaction_id = review.raw_transaction_id
+where coalesce(reconciliation.reconciliation_status, '') <> 'reconciled'
+  and coalesce(review.decision, '') <> 'accepted'
