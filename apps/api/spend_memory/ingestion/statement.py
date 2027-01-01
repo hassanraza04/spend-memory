@@ -162,7 +162,7 @@ def build_transactions(
 
     date_texts = [clean_scanned_date(row.date) if scanned else row.date for row in rows]
     dates = DateReader(
-        date_texts, context=context, currency=statement_currency
+        date_texts, context=context, currency=statement_currency, scanned=scanned
     )
     if dates.missing_year:
         raise StatementParserError(ParserErrorCode.YEAR_NOT_FOUND)
@@ -193,6 +193,8 @@ def build_transactions(
             # A card's balance is money owed, so it moves the other way.
             signed[index] = -change if is_card else change
     misplaced = _misplaced(rows, [dates.read(text) for text in date_texts]) if scanned else set()
+    # Some banks print 0.00 on the side that has no amount.
+    fills_both_sides = scanned and 2 * sum(bool(row.debit and row.credit) for row in rows) > len(rows)
     account = find_account(context)
 
     transactions: list[ParsedRawTransaction] = []
@@ -207,7 +209,9 @@ def build_transactions(
         value = signed[index]
         minor = None if value is None else minor_units(value, row_currency)
         if minor == 0:
-            continue
+            if not (fills_both_sides and bool(row.debit) != bool(row.credit)):
+                continue
+            minor = None  # The amount beside this 0.00 was not read.
         if posted is None or minor is None:
             unreadable += 1
         confidence = row.confidence

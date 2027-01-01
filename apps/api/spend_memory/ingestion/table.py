@@ -112,6 +112,7 @@ class _ReadLine:
     left: float = 0.0
     has_unread_date: bool = False
     has_second_amount: bool = False
+    has_stray_amount: bool = False  # printed among the amounts, but not read as one
 
 
 @dataclass(frozen=True)
@@ -883,7 +884,7 @@ def _place(
         elif last_role and re.fullmatch(r"(?:CR|DR)\.?", token.text, re.IGNORECASE):
             cells[last_role].append(token.text)
             continue
-        elif last_role and page.scanned and re.fullmatch(r"[A-Z0]R\.?", token.text):
+        elif last_role and page.scanned and re.fullmatch(r"[O0QG]R\.?", token.text):
             has_second_amount = True  # CR or DR, and nothing shows which.
             continue
         if role is None:
@@ -908,6 +909,15 @@ def _place(
         cells={role: " ".join(texts) for role, texts in cells.items()},
         left=line.words[0].x0 if left is None else left,
         has_second_amount=has_second_amount,
+        has_stray_amount=page.scanned
+        and any(
+            token not in used
+            and re.search(r"\d[.,]\d{2}\b", token.text)
+            and token.x0 < x1
+            and token.x1 > x0
+            for token in tokens
+            for x0, x1, _ in placement
+        ),
         has_unread_date=row_date is None
         and any(
             # OCR can turn a whole date into letters.
@@ -1015,9 +1025,6 @@ def _assemble(lines: Sequence[_ReadLine], page: Page, height: float) -> list[Tab
         # On a tilted scan it may belong to the row above or below.
         for row in borrowed:
             row.is_doubtful = True
-    for row in rows:
-        if page.scanned and re.search(r"\d[.,]\d{2}\b(?![.,/]\d)", row.description):
-            row.is_doubtful = True  # It may be the amount of a row that was not recognised.
     for row in reversed(rows):
         if not row.date_is_carried:
             if row.debit_or_credit():
@@ -1057,6 +1064,7 @@ def _append(row: TableRow, line: _ReadLine, *, before: bool = False) -> None:
     row.description = " ".join(part for part in parts if part)
     texts = (line.text, row.source_text) if before else (row.source_text, line.text)
     row.source_text = "\n".join(texts)
+    row.is_doubtful |= line.has_stray_amount
 
 
 def _attach_wrapped_text(
