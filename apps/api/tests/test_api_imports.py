@@ -2,6 +2,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID
 
+import fitz
 from app.main import create_app
 from fastapi.testclient import TestClient
 from spend_memory.api.dependencies import (
@@ -84,6 +85,23 @@ def test_imports_only_forward_upload_bytes_filename_and_mime_type(tmp_path: Path
     ]
 
 
+def test_import_forwards_a_password_only_when_the_user_supplies_one(tmp_path: Path) -> None:
+    service = _Imports()
+    response = _client(tmp_path, service).post(
+        "/api/v1/imports",
+        data={"password": "temporary-secret"},
+        files={"file": ("statement.pdf", b"%PDF-locked", "application/pdf")},
+    )
+
+    assert response.status_code == 201
+    assert service.calls == [{
+        "document": b"%PDF-locked",
+        "filename": "statement.pdf",
+        "declared_mime_type": "application/pdf",
+        "password": "temporary-secret",
+    }]
+
+
 def test_import_retry_exposes_existing_result_without_details(tmp_path: Path) -> None:
     service = _Imports()
     client = _client(tmp_path, service)
@@ -113,6 +131,27 @@ def test_safe_csv_import_and_duplicate_retry_use_the_local_ingress(tmp_path: Pat
     assert first.json()["was_already_imported"] is False
     assert retry.json()["was_already_imported"] is True
     assert retry.json()["document_id"] == first.json()["document_id"]
+
+
+def test_import_explains_an_unrecognised_pdf(tmp_path: Path) -> None:
+    client = TestClient(create_app(tmp_path / "spend-memory.duckdb", tmp_path / "data"))
+    with fitz.open() as pdf:
+        pdf.new_page().insert_text((50, 50), "Statement from an unknown bank")
+        document = pdf.tobytes()
+
+    response = client.post(
+        "/api/v1/imports",
+        files={"file": ("statement.pdf", document, "application/pdf")},
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "error": {
+            "code": "unsupported",
+            "message": "This statement layout is not supported yet.",
+            "details": [],
+        }
+    }
 
 
 def test_import_rejects_oversized_document_with_safe_error(tmp_path: Path) -> None:

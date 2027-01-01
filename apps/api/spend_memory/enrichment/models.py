@@ -30,7 +30,7 @@ class MerchantMatch:
 @dataclass(frozen=True)
 class CategoryDecision:
     category_id: UUID | None
-    category_label: str
+    category_label: str | None
     source: str
 
 

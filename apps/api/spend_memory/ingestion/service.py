@@ -29,6 +29,7 @@ class IngestionService:
         document: bytes,
         filename: str,
         declared_mime_type: str,
+        password: str | None = None,
         parser_id: str | None = None,
         parser_version: str | None = None,
     ) -> ImportResult:
@@ -36,6 +37,7 @@ class IngestionService:
             document=document,
             filename=filename,
             declared_mime_type=declared_mime_type,
+            password=password,
         )
         if (parser_id is None) != (parser_version is None):
             raise ImportRepositoryError("invalid_parser_identity")
@@ -49,15 +51,19 @@ class IngestionService:
             )
             if existing is not None:
                 return existing
-        parser = self.parser_registry.select_isolated(
-            document,
-            filename,
-            timeout_seconds=self.repository.limits.parser_timeout_seconds,
-            max_parsed_transactions=self.repository.limits.max_parsed_transactions,
-            worker_cpu_limit_seconds=self.repository.limits.parser_cpu_limit_seconds,
-            worker_address_space_bytes=self.repository.limits.parser_address_space_bytes,
-            worker_max_open_files=self.repository.limits.parser_max_open_files,
-        )
+        try:
+            parser = self.parser_registry.select_isolated(
+                document,
+                filename,
+                password=password,
+                timeout_seconds=self.repository.limits.parser_timeout_seconds,
+                max_parsed_transactions=self.repository.limits.max_parsed_transactions,
+                worker_cpu_limit_seconds=self.repository.limits.parser_cpu_limit_seconds,
+                worker_address_space_bytes=self.repository.limits.parser_address_space_bytes,
+                worker_max_open_files=self.repository.limits.parser_max_open_files,
+            )
+        except StatementParserError as error:
+            raise ImportRepositoryError(error.code.value) from None
         try:
             if (
                 parser_id is not None
@@ -86,7 +92,9 @@ class IngestionService:
         finally:
             parser.close()
 
-    def reprocess_document(self, document_id: UUID) -> ImportResult:
+    def reprocess_document(
+        self, document_id: UUID, *, password: str | None = None
+    ) -> ImportResult:
         stored = self.repository.read_document_for_reprocess(document_id)
         if stored is None:
             raise ImportRepositoryError("import_not_found")
@@ -95,6 +103,7 @@ class IngestionService:
             document=document,
             filename=filename,
             declared_mime_type=mime_type,
+            password=password,
         )
 
     def inspect_document(self, document_id: UUID):

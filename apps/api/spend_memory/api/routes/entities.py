@@ -4,6 +4,8 @@ from uuid import UUID
 from fastapi import APIRouter, Depends
 
 from spend_memory.api.contracts import (
+    CategoryCreateRequest,
+    CategoryCreateResponse,
     CategoryQuery,
     CategoryResponse,
     CurrencyFlowResponse,
@@ -27,6 +29,7 @@ from spend_memory.enrichment.counterparties import summarize_lens
 from spend_memory.enrichment.models import SearchQuery
 from spend_memory.enrichment.repository import EnrichmentRepository
 from spend_memory.enrichment.search import SearchRow
+from spend_memory.enrichment.statement_labels import statement_label
 from spend_memory.local_refresh import LocalRefreshError, LocalWorkspaceRefresh
 
 router = APIRouter()
@@ -120,7 +123,7 @@ def _people_places(
             label, status = row.merchant_name, "confirmed"
         else:
             identity = ("unresolved", row.transaction.normalized_description)
-            label, status = "Unresolved statement label", "unresolved"
+            label, status = statement_label(row.transaction.description), "unresolved"
         groups.setdefault(identity, (label, status, []))[2].append(row)
 
     items = []
@@ -222,6 +225,23 @@ def list_categories(
         raise ApiError("trusted_records_unavailable", "Trusted records are not ready.", 503) from None
 
 
+@router.post("/categories", response_model=CategoryCreateResponse)
+def create_category(
+    request: CategoryCreateRequest,
+    repository: Annotated[EnrichmentRepository, Depends(get_enrichment_repository)],
+) -> CategoryCreateResponse:
+    try:
+        category = repository.create_category(request.label)
+    except Exception as error:
+        if "Constraint" in type(error).__name__:
+            raise ApiError("category_already_exists", "That category already exists.", 409) from None
+        raise
+    return CategoryCreateResponse(
+        category_id=category.category_id,
+        label=category.category_label,
+    )
+
+
 @router.get("/recurring", response_model=Page[RecurringCandidateResponse])
 def list_recurring(
     request: Annotated[EntityQuery, Depends()],
@@ -298,12 +318,8 @@ def correct_merchant(
 ) -> MutationResponse:
     if repository.get_merchant(merchant_id) is None:
         raise ApiError("merchant_not_found", "The merchant was not found.", 404)
-    if correction.category_id is not None and repository.get_category(correction.category_id) is None:
-        raise ApiError("category_not_found", "The category was not found.", 404)
     if correction.descriptor is not None:
         repository.confirm_alias(correction.descriptor, merchant_id)
-    if correction.category_id is not None:
-        repository.assign_merchant_category(merchant_id, correction.category_id)
     try:
         refresh.refresh()
     except LocalRefreshError:
@@ -320,6 +336,7 @@ def correct_transaction_category(
     transaction_id: UUID,
     correction: TransactionCorrectionRequest,
     repository: Annotated[EnrichmentRepository, Depends(get_enrichment_repository)],
+    refresh: Annotated[LocalWorkspaceRefresh, Depends(get_local_workspace_refresh)],
 ) -> MutationResponse:
     if repository.get_category(correction.category_id) is None:
         raise ApiError("category_not_found", "The category was not found.", 404)
@@ -327,4 +344,33 @@ def correct_transaction_category(
         repository.set_trusted_transaction_category_override(transaction_id, correction.category_id)
     except ValueError:
         raise ApiError("untrusted_transaction", "The transaction is not in trusted records.", 422) from None
+    try:
+        refresh.refresh()
+    except LocalRefreshError:
+        raise ApiError(
+            "local_refresh_failed",
+            "The category was saved, but local activity could not be refreshed.",
+            503,
+        ) from None
+    return MutationResponse()
+
+
+@router.delete("/transactions/{transaction_id}/category", response_model=MutationResponse)
+def clear_transaction_category(
+    transaction_id: UUID,
+    repository: Annotated[EnrichmentRepository, Depends(get_enrichment_repository)],
+    refresh: Annotated[LocalWorkspaceRefresh, Depends(get_local_workspace_refresh)],
+) -> MutationResponse:
+    try:
+        repository.clear_trusted_transaction_category_override(transaction_id)
+    except ValueError:
+        raise ApiError("untrusted_transaction", "The transaction is not in trusted records.", 422) from None
+    try:
+        refresh.refresh()
+    except LocalRefreshError:
+        raise ApiError(
+            "local_refresh_failed",
+            "The category was cleared, but local activity could not be refreshed.",
+            503,
+        ) from None
     return MutationResponse()

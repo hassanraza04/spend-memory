@@ -7,8 +7,8 @@ from pathlib import Path
 import duckdb
 import pytest
 from spend_memory.enrichment.models import Merchant, MerchantMatch
-from spend_memory.ingestion.base import ParsedRawTransaction
 from spend_memory.enrichment.repository import EnrichmentRepository
+from spend_memory.ingestion.base import ParsedRawTransaction
 from spend_memory.ingestion.parsers.canonical_csv import CanonicalCsvParser
 from spend_memory.ingestion.parsers.synthetic_pdf_a import SyntheticAedTabularPdfParser
 from spend_memory.ingestion.parsers.synthetic_pdf_b import SyntheticPkrCompactPdfParser
@@ -107,8 +107,8 @@ def test_mart_transactions_exposes_only_confirmed_merchant_and_category(
     enrichment = EnrichmentRepository(database_path)
     merchant = enrichment.create_merchant("MetroMart")
     groceries = enrichment.create_category("Groceries")
-    enrichment.assign_merchant_category(merchant.merchant_id, groceries.category_id)
     transaction_id = _trusted_transaction_id(database_path, "METRO MART")
+    enrichment.set_transaction_category_override(transaction_id, groceries.category_id)
     enrichment.save_merchant_annotation(transaction_id, _confirmed_match(merchant))
     suggested_id = _trusted_transaction_id(database_path, "METRO-MART")
     enrichment.save_merchant_annotation(suggested_id, _suggested_match(merchant))

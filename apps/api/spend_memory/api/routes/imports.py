@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, UploadFile
+from fastapi import APIRouter, Depends, File, Form, UploadFile
 
 from spend_memory.api.contracts import ImportInspectionResponse, ImportResponse
 from spend_memory.api.dependencies import (
@@ -21,8 +21,11 @@ _IMPORT_ERRORS = {
     "unsupported_mime_type": (422, "This file type is not supported."),
     "mime_type_mismatch": (422, "The file type does not match its contents."),
     "unsupported_document": (422, "This document is not supported."),
+    "unsupported": (422, "This statement layout is not supported yet."),
     "import_not_found": (404, "The import was not found."),
     "storage_failed": (409, "The stored document is not available."),
+    "password_required": (422, "This PDF is password-protected. Enter its password to continue."),
+    "invalid_password": (422, "That PDF password is incorrect."),
 }
 
 
@@ -42,12 +45,14 @@ async def import_document(
     file: Annotated[UploadFile, File()],
     service: Annotated[IngestionService, Depends(get_ingestion_service)],
     refresh: Annotated[LocalWorkspaceRefresh, Depends(get_local_workspace_refresh)],
+    password: Annotated[str | None, Form()] = None,
 ) -> ImportResponse:
     try:
         result = service.import_document(
             document=await file.read(),
             filename=file.filename or "",
             declared_mime_type=file.content_type or "",
+            **({"password": password} if password else {}),
         )
     except ImportRepositoryError as error:
         status_code, message = _IMPORT_ERRORS.get(
@@ -81,9 +86,13 @@ def reprocess_import(
     document_id: UUID,
     service: Annotated[IngestionService, Depends(get_ingestion_service)],
     refresh: Annotated[LocalWorkspaceRefresh, Depends(get_local_workspace_refresh)],
+    password: Annotated[str | None, Form()] = None,
 ) -> ImportResponse:
     try:
-        result = service.reprocess_document(document_id)
+        result = service.reprocess_document(
+            document_id,
+            **({"password": password} if password else {}),
+        )
     except ImportRepositoryError as error:
         status_code, message = _IMPORT_ERRORS.get(
             error.code, (422, "The document could not be imported.")

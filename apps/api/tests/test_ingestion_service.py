@@ -426,8 +426,19 @@ def _assert_process_is_gone(process_id_path: Path) -> None:
             os.kill(process_id, 0)
         except ProcessLookupError:
             return
+        if _is_zombie(process_id):
+            return
         time.sleep(0.01)
     pytest.fail(f"process {process_id} is still alive")
+
+
+def _is_zombie(process_id: int) -> bool:
+    """A killed orphan stays visible on Linux until init reaps it."""
+    try:
+        stat = Path(f"/proc/{process_id}/stat").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return stat.rpartition(")")[2].split()[0] == "Z"
 
 
 def _run_import_in_outer_process(
@@ -521,7 +532,7 @@ def test_ingress_kills_a_blocked_detector_at_the_parser_deadline(
         process_id_path,
     )
 
-    assert error_type == "statement_parser_error"
+    assert error_type == "import_repository_error"
     assert error_code == ParserErrorCode.TIME_LIMIT.value
     assert time.monotonic() - started_at < 5
     _assert_process_is_gone(process_id_path)
@@ -585,14 +596,14 @@ def test_ingress_returns_a_safe_error_for_a_detector_memory_limit_breach(
 ) -> None:
     service = _service(tmp_path, _MemoryExhaustedDetector())
 
-    with pytest.raises(StatementParserError) as caught:
+    with pytest.raises(ImportRepositoryError) as caught:
         service.import_document(
             document=b"valid text",
             filename="statement.csv",
             declared_mime_type="text/csv",
         )
 
-    assert caught.value.code is ParserErrorCode.RESOURCE_LIMIT
+    assert caught.value.code == "resource_limit"
     assert str(caught.value) == "resource_limit"
 
 
@@ -691,14 +702,14 @@ def test_ingress_maps_a_crashed_detector_to_a_safe_malformed_error(
 ) -> None:
     service = _service(tmp_path, _CrashingDetector())
 
-    with pytest.raises(StatementParserError) as caught:
+    with pytest.raises(ImportRepositoryError) as caught:
         service.import_document(
             document=b"valid text",
             filename="statement.csv",
             declared_mime_type="text/csv",
         )
 
-    assert caught.value.code is ParserErrorCode.MALFORMED
+    assert caught.value.code == "malformed"
     assert str(caught.value) == "malformed"
     assert caught.value.__cause__ is None
 
@@ -763,7 +774,7 @@ def test_isolated_parser_boundary_preserves_csv_pdf_and_ocr_results(
     assert all(isinstance(transaction, ParsedRawTransaction) for transaction in transactions)
 
 
-def test_ingress_classifies_a_real_encrypted_pdf_before_parser_selection(
+def test_ingress_requires_a_password_for_a_real_encrypted_pdf_before_parser_selection(
     tmp_path: Path,
 ) -> None:
     parser = _Parser()
@@ -776,8 +787,42 @@ def test_ingress_classifies_a_real_encrypted_pdf_before_parser_selection(
             declared_mime_type="application/pdf",
         )
 
-    assert caught.value.code == "encrypted"
+    assert caught.value.code == "password_required"
     assert parser.detection_calls == 0
+
+
+def test_ingress_rejects_a_wrong_password_for_a_real_encrypted_pdf(
+    tmp_path: Path,
+) -> None:
+    parser = _Parser()
+    service = _service(tmp_path, parser, max_bytes=20 * 1024 * 1024)
+
+    with pytest.raises(ImportRepositoryError) as caught:
+        service.import_document(
+            document=_encrypted_pdf(),
+            filename="statement.pdf",
+            declared_mime_type="application/pdf",
+            password="wrong-password",
+        )
+
+    assert caught.value.code == "invalid_password"
+    assert parser.detection_calls == 0
+
+
+def test_ingress_parses_a_real_encrypted_pdf_with_the_supplied_password(
+    tmp_path: Path,
+) -> None:
+    parser = _Parser()
+    service = _service(tmp_path, parser, max_bytes=20 * 1024 * 1024)
+
+    result = service.import_document(
+        document=_encrypted_pdf(),
+        filename="statement.pdf",
+        declared_mime_type="application/pdf",
+        password="user-secret",
+    )
+
+    assert result.transaction_count == 1
 
 
 def test_ingress_enforces_pdf_geometry_before_parser_selection(

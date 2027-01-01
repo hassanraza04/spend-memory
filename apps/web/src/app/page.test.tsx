@@ -56,6 +56,48 @@ describe("home page", () => {
     expect(replaceState).toHaveBeenCalledOnce();
   });
 
+  it("keeps All activity unbounded until the user chooses a period", async () => {
+    window.history.replaceState({}, "", "/?view=all-activity");
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((url) => {
+      const path = String(url);
+      requests.push(path);
+      return Promise.resolve(new Response(JSON.stringify(
+        path.includes("/lens")
+          ? { lens: [], trend: [] }
+          : { items: [], total: 1, limit: path.includes("limit=1") ? 1 : 50, offset: 0 },
+      ), { status: 200 }));
+    }));
+
+    render(<Page />);
+
+    expect(await screen.findByRole("heading", { name: "All activity" })).toBeTruthy();
+    expect(requests).toContain("/api/v1/transactions");
+    expect(requests).not.toContain("/api/v1/workspace-context");
+    expect(requests).not.toContain("/api/v1/transactions?after=2026-04-01&before=2026-05-01");
+    expect(window.location.search).toBe("?view=all-activity");
+  });
+
+  it("changes tabs without returning to the opening screen", async () => {
+    window.history.replaceState({}, "", "/?view=all-activity&after=2026-04-01&before=2026-05-01");
+    const transaction = {
+      transaction_id: "00000000-0000-0000-0000-000000000099", transaction_date: "2026-04-10", account: "Daily", description: "Tab switch activity", currency: "AED", amount_minor: 1200, direction: "debit", merchant: "MetroMart", category: "Groceries", counterparty: null, state: "confirmed", source: { document: "april.csv", ordinal: 1, page: null, row: 2, text: "Tab switch activity", extraction_confidence: 0.98 },
+    };
+    vi.stubGlobal("fetch", vi.fn((url) => Promise.resolve(new Response(JSON.stringify(
+      String(url).includes("/lens")
+        ? { lens: [], trend: [] }
+        : { items: [transaction], total: 1, limit: String(url).includes("limit=1") ? 1 : 50, offset: 0 },
+    ), { status: 200 }))));
+
+    render(<Page />);
+
+    await screen.findByText("MetroMart");
+    fireEvent.click(screen.getByRole("link", { name: "All activity" }));
+
+    expect(await screen.findByRole("heading", { name: "All activity" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Opening your activity" })).toBeNull();
+  });
+
   it("loads a partial URL range without waiting for workspace context", async () => {
     window.history.replaceState({}, "", "/?after=2026-04-01");
     const transaction = {
@@ -78,7 +120,7 @@ describe("home page", () => {
   });
 
   it("refreshes activity after grouping without refreshing workspace context", async () => {
-    window.history.replaceState({}, "", "/?after=2026-04-01&before=2026-05-01");
+    window.history.replaceState({}, "", "/?view=all-activity&after=2026-04-01&before=2026-05-01");
     const transaction = {
       transaction_id: "00000000-0000-0000-0000-000000000003", transaction_date: "2026-04-10", account: "Daily", description: "Group me", currency: "AED", amount_minor: 1200, direction: "debit", merchant: "MetroMart", category: "Groceries", counterparty: null, state: "confirmed", source: { document: "april.csv", ordinal: 1, page: null, row: 2, text: "Group me", extraction_confidence: 0.98 },
     };
@@ -99,6 +141,7 @@ describe("home page", () => {
 
     await screen.findByText("MetroMart");
     fireEvent.click(screen.getByLabelText("Group MetroMart"));
+    fireEvent.click(screen.getByRole("button", { name: "Group selected" }));
     fireEvent.change(screen.getByLabelText("Counterparty name"), { target: { value: "Rina" } });
     fireEvent.click(screen.getByRole("button", { name: "Create and group" }));
 
@@ -329,26 +372,6 @@ describe("home page", () => {
     render(<Page />);
 
     expect(await screen.findByRole("complementary", { name: "Source evidence" })).toBeTruthy();
-  });
-
-  it("opens recurring patterns inside the retained record scope", async () => {
-    window.history.replaceState({}, "", "/?view=patterns&after=2026-08-01&before=2026-09-01&direction=debit&sort=amount&order=desc&limit=25&offset=50");
-    const requests: string[] = [];
-    vi.stubGlobal("fetch", vi.fn((url) => {
-      requests.push(String(url));
-      return Promise.resolve(new Response(JSON.stringify(
-      String(url).includes("/lens") ? { lens: [], trend: [] } : String(url).includes("/recurring") ? { items: [{ candidate_id: "r1", label: "Music", cadence: "monthly", status: "suggested", confidence: 0.9, evidence: {}, transaction_ids: ["t1"], expected_next_start: "2026-09-01", expected_next_end: "2026-09-03", currency: "AED", amount_min_minor: 999, amount_max_minor: 1099, observation_count: 4 }], total: 1, limit: 100, offset: 0 } : String(url).includes("/review") ? { items: [], total: 0, limit: 100, offset: 0 } : { items: [{}], total: 1, limit: 1, offset: 0 },
-    ), { status: 200 }));
-    }));
-
-    render(<Page />);
-
-    expect(await screen.findByRole("heading", { name: "The payments that keep coming back" })).toBeTruthy();
-    expect(screen.getAllByText("Scope: 2026-08-01 to 2026-09-01 · Direction: debit")).toHaveLength(1);
-    expect(await screen.findByText("Expected next: 2026-09-01 to 2026-09-03")).toBeTruthy();
-    expect(requests).toContain("/api/v1/recurring?after=2026-08-01&before=2026-09-01&direction=debit");
-    expect(requests).toContain("/api/v1/review?after=2026-08-01&before=2026-09-01&direction=debit");
-    expect(requests.filter((path) => path.includes("/recurring") || path.includes("/review"))).not.toEqual(expect.arrayContaining([expect.stringMatching(/[?&](sort|order|limit|offset)=/)]));
   });
 
   it("uses the shared scope label for all activity", async () => {

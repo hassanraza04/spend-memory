@@ -39,6 +39,7 @@ The browser-to-API boundary accepts only approved local browser origins for stat
 | Element | STRIDE | Threat | Impact | Likelihood | Mitigation | Status |
 | --- | --- | --- | --- | --- | --- | --- |
 | Browser to API | Tampering | A malicious website submits a state-changing request to the local API. | High | Medium | Reject browser-originated `POST`, `PATCH`, and `DELETE` requests unless the origin is the local web app. | Implemented and tested |
+| Browser requests to the local API | Information disclosure | A website points its own domain at this device and reads local data (DNS rebinding). | High | Low | Reject requests whose `Host` or `X-Forwarded-Host` is not a local hostname. | Implemented and tested |
 | Docker ports | Information disclosure | Another device reaches the application over the network. | High | Low | Bind published web and API ports to `127.0.0.1`; keep the default API host local. | Implemented |
 | Import pipeline | Denial of service, tampering | A crafted PDF or CSV exhausts resources or causes unsafe parsing. | High | Medium | Validate MIME type, size, pages, object count, and dimensions; parse in limited worker processes with timeouts. | Implemented and tested |
 | Import storage | Tampering | A filename or symlink escapes the configured local data directory. | High | Low | Reject path separators and unsafe roots; use content-addressed filenames, `0600` staged files, atomic replacement, and safe deletion checks. | Implemented and tested |

@@ -8,6 +8,7 @@ type ComparisonViewProps = {
   accounts: WorkspaceContext["accounts"];
   account?: string;
   currency?: string;
+  after?: string;
   scope?: string;
   hasWorkspace: boolean;
   hasPreviousPeriod: boolean;
@@ -16,13 +17,14 @@ type ComparisonViewProps = {
   onScopeChange: Dispatch<Partial<WorkspaceState>>;
 };
 
-export function ComparisonView({ accounts, account, currency, scope, hasWorkspace, hasPreviousPeriod, comparison, loadError, onScopeChange }: Readonly<ComparisonViewProps>) {
+export function ComparisonView({ accounts, account, currency, after, scope, hasWorkspace, hasPreviousPeriod, comparison, loadError, onScopeChange }: Readonly<ComparisonViewProps>) {
   const selectedAccount = accounts.find((option) => option.account === account);
   const activeCurrency = currency ?? "";
   const validPair = Boolean(selectedAccount?.currencies.includes(activeCurrency));
   const controls = hasWorkspace && <form className="filter-controls" onSubmit={(event) => event.preventDefault()}>
     <label>Account<select aria-label="Account" value={selectedAccount?.account ?? ""} onChange={(event) => { const next = accounts.find((option) => option.account === event.target.value); onScopeChange({ account: next?.account, currency: next?.currencies[0] }); }}><option value="">Choose an account</option>{accounts.map((option) => <option key={option.account} value={option.account}>{option.account}</option>)}</select></label>
     <label>Currency<select aria-label="Currency" value={validPair ? activeCurrency : ""} disabled={!selectedAccount} onChange={(event) => onScopeChange({ currency: event.target.value || undefined })}><option value="">Choose a currency</option>{selectedAccount?.currencies.map((option) => <option key={option} value={option}>{option}</option>)}</select></label>
+    <label>Later complete month<input aria-label="Later complete month" type="month" value={after?.slice(0, 7) ?? ""} onChange={(event) => { if (!event.target.value) return; const [year, month] = event.target.value.split("-").map(Number); const start = new Date(Date.UTC(year, month - 1, 1)); const end = new Date(Date.UTC(year, month, 1)); onScopeChange({ after: start.toISOString().slice(0, 10), before: end.toISOString().slice(0, 10) }); }} /></label>
   </form>;
   const heading = <><p className="eyebrow">Compare</p><h1 id="comparison-title">What changed?</h1>{scope && <p className="scope-note">Scope: {scope}</p>}{controls}</>;
 

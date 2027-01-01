@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 
 from spend_memory.api.contracts import ErrorResponse, HealthResponse
+from spend_memory.api.routes.balances import router as balances_router
 from spend_memory.api.routes.comparison import router as comparison_router
 from spend_memory.api.routes.counterparties import router as counterparties_router
 from spend_memory.api.routes.entities import router as entities_router
@@ -30,6 +31,7 @@ def health() -> HealthResponse:
 
 
 router.include_router(imports_router)
+router.include_router(balances_router)
 router.include_router(transactions_router)
 router.include_router(search_router)
 router.include_router(lenses_router)

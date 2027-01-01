@@ -25,6 +25,8 @@ export type MonthlyInsight = CurrencyFlow & { period_start: string; categories: 
 export type MonthlyInsights = { months: MonthlyInsight[] };
 
 export type WorkspaceLens = { lens: CurrencyFlow[]; trend: TrendBucket[] };
+export type BalancePoint = { transaction_id: string; transaction_date: string; account: string | null; currency: string; balance_minor: number };
+export type Balances = { points: BalancePoint[] };
 export type WorkspaceContext = {
   firstTransactionDate: string | null;
   lastTransactionDate: string | null;
@@ -43,7 +45,7 @@ export type Transaction = {
   direction: Direction;
   merchant_id?: string | null;
   merchant: string | null;
-  category: string;
+  category: string | null;
   counterparty: string | null;
   state: string;
   source: {
@@ -63,6 +65,7 @@ export type Counterparty = { counterparty_id: string; label: string };
 export type Evidence = Record<string, string | number>;
 export type MerchantEvidence = { transaction_id: string; merchant_id: string | null; merchant_name: string | null; status: string; confidence: number; method: string; evidence: Evidence };
 export type Category = { category_id: string; label: string; lens: CurrencyFlow[] };
+export type CreatedCategory = { category_id: string; label: string };
 export type PeoplePlace = { key: string; label: string; kind: "person" | "place" | "unresolved"; status: "confirmed" | "unresolved"; transactionCount: number; lastActivityDate: string; flows: CurrencyFlow[]; recentTransactionIds: string[] };
 export type RecurringCandidate = { candidate_id: string; label: string; cadence: string; status: string; confidence: number; evidence: Evidence; transaction_ids: string[]; expected_next_start: string; expected_next_end: string; currency: string; amount_min_minor: number; amount_max_minor: number; observation_count: number };
 export type ReviewCandidate = { candidate_id: string; kind: "duplicate" | "unusual_spend"; status: string; confidence: number; evidence: Evidence; transaction_ids: string[]; currency: string; amount_minor: number; observation_count: number; date_distance_days: number | null };
@@ -89,9 +92,10 @@ export class ApiClient {
     this.baseUrl = baseUrl;
   }
 
-  async importStatement(file: File): Promise<ImportResult> {
+  async importStatement(file: File, password?: string): Promise<ImportResult> {
     const body = new FormData();
     body.set("file", file);
+    if (password) body.set("password", password);
     return this.request<ImportResult>("/imports", { method: "POST", body });
   }
 
@@ -113,6 +117,10 @@ export class ApiClient {
 
   async listExcludedTransactions(scope: TransactionScope = {}): Promise<Page<Transaction>> {
     return this.request<Page<Transaction>>(`/excluded-transactions${query(scope)}`);
+  }
+
+  async getBalances(scope: TransactionScope = {}): Promise<Balances> {
+    return this.request<Balances>(`/balances${query(scope)}`);
   }
 
   async setTransactionInsightState(
@@ -157,6 +165,9 @@ export class ApiClient {
   async listMerchants(scope: TransactionScope = {}): Promise<Page<MerchantEvidence>> { return this.request<Page<MerchantEvidence>>(`/merchants${query(scope)}`); }
   async listPeoplePlaces(scope: TransactionScope = {}): Promise<Page<PeoplePlace>> { return this.request<Page<PeoplePlace>>(`/people-places${query(scope)}`); }
   async listCategories(scope: TransactionScope = {}): Promise<Page<Category>> { return this.request<Page<Category>>(`/categories${query(scope)}`); }
+  async createCategory(label: string): Promise<CreatedCategory> { return this.request<CreatedCategory>("/categories", json("POST", { label })); }
+  async setTransactionCategory(transactionId: string, categoryId: string): Promise<{ status: "saved" }> { return this.request<{ status: "saved" }>(`/transactions/${transactionId}`, json("PATCH", { category_id: categoryId })); }
+  async clearTransactionCategory(transactionId: string): Promise<{ status: "saved" }> { return this.request<{ status: "saved" }>(`/transactions/${transactionId}/category`, { method: "DELETE" }); }
   async listRecurring(scope: TransactionScope = {}): Promise<Page<RecurringCandidate>> { return this.request<Page<RecurringCandidate>>(`/recurring${query(scope)}`); }
   async listReview(scope: TransactionScope = {}): Promise<Page<ReviewCandidate>> { return this.request<Page<ReviewCandidate>>(`/review${query(scope)}`); }
   async correctMerchant(merchantId: string, descriptor: string): Promise<{ status: "saved" }> { return this.request<{ status: "saved" }>(`/merchants/${merchantId}`, json("PATCH", { descriptor })); }
@@ -164,7 +175,7 @@ export class ApiClient {
   transactionsExportUrl(scope: TransactionScope = {}): string { return `${this.baseUrl}/exports/transactions.csv${query(scope)}`; }
 
   private async request<T>(path: string, init?: Parameters<typeof fetch>[1]): Promise<T> {
-    const response = await fetch(`${this.baseUrl}${path}`, init);
+    const response = await fetch(`${this.baseUrl}${path}`, { cache: "no-store", ...init });
     if (!response.ok) {
       const payload = (await response.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
       throw new ApiClientError(payload?.error?.code ?? "request_failed", payload?.error?.message ?? "The local request could not be completed.");

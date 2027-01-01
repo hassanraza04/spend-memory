@@ -67,6 +67,7 @@ class _Entities:
     def __init__(self) -> None:
         self.aliases: list[tuple[str, UUID]] = []
         self.overrides: list[tuple[UUID, UUID]] = []
+        self.cleared: list[UUID] = []
 
     def list_merchant_evidence(self) -> list[_Merchant]:
         return [
@@ -91,7 +92,14 @@ class _Entities:
         return Merchant(merchant_id, "MetroMart") if merchant_id == UUID(int=1) else None
 
     def get_category(self, category_id: UUID) -> Category | None:
-        return Category(category_id, "Groceries") if category_id == UUID(int=2) else None
+        if category_id == UUID(int=2):
+            return Category(category_id, "Groceries")
+        return getattr(self, "created_category", None) if category_id == UUID(int=22) else None
+
+    def create_category(self, label: str) -> Category:
+        category = Category(UUID(int=22), label)
+        self.created_category = category
+        return category
 
     def confirm_alias(self, descriptor: str, merchant_id: UUID) -> None:
         self.aliases.append((descriptor, merchant_id))
@@ -101,6 +109,9 @@ class _Entities:
 
     def set_trusted_transaction_category_override(self, transaction_id: UUID, category_id: UUID) -> None:
         self.overrides.append((transaction_id, category_id))
+
+    def clear_trusted_transaction_category_override(self, transaction_id: UUID) -> None:
+        self.cleared.append(transaction_id)
 
 
 def _row(
@@ -317,9 +328,9 @@ def test_people_places_groups_confirmed_merchants_and_keeps_unresolved_labels_se
     all_january = _client(tmp_path, _GroupedEntities()).get(
         "/api/v1/people-places?after=2026-01-01&before=2026-02-01"
     )
-    assert [item["kind"] for item in all_january.json()["items"]] == ["place", "unresolved"]
-    unresolved = all_january.json()["items"][1]
-    assert unresolved["label"] == "Unresolved statement label"
+    assert [item["kind"] for item in all_january.json()["items"]] == ["unresolved", "place"]
+    unresolved = all_january.json()["items"][0]
+    assert unresolved["label"] == "Bank Transfer 91"
     assert unresolved["transactionCount"] == 2
     assert "description" not in unresolved
     assert "descriptor" not in unresolved
@@ -441,7 +452,7 @@ def test_entity_corrections_only_write_local_annotations(tmp_path: Path) -> None
 
     merchant = client.patch(
         "/api/v1/merchants/00000000-0000-0000-0000-000000000001",
-        json={"descriptor": "METRO MART", "category_id": "00000000-0000-0000-0000-000000000002"},
+        json={"descriptor": "METRO MART"},
     )
     transaction = client.patch(
         "/api/v1/transactions/00000000-0000-0000-0000-00000000000a",
@@ -450,4 +461,38 @@ def test_entity_corrections_only_write_local_annotations(tmp_path: Path) -> None
 
     assert merchant.status_code == transaction.status_code == 200
     assert repository.aliases == [("METRO MART", UUID(int=1))]
-    assert repository.overrides == [(UUID(int=1), UUID(int=2)), (UUID(int=10), UUID(int=2))]
+    assert repository.overrides == [(UUID(int=10), UUID(int=2))]
+
+
+def test_merchant_corrections_reject_merchant_wide_categories(tmp_path: Path) -> None:
+    response = _client(tmp_path, _Entities()).patch(
+        "/api/v1/merchants/00000000-0000-0000-0000-000000000001",
+        json={"descriptor": "METRO MART", "category_id": "00000000-0000-0000-0000-000000000002"},
+    )
+
+    assert response.status_code == 422
+
+
+def test_transaction_category_removal_only_clears_the_selected_override(tmp_path: Path) -> None:
+    repository = _Entities()
+    response = _client(tmp_path, repository).delete(
+        "/api/v1/transactions/00000000-0000-0000-0000-00000000000a/category"
+    )
+
+    assert response.status_code == 200
+    assert repository.cleared == [UUID(int=10)]
+
+
+def test_categories_can_be_created_for_explicit_transaction_assignment(tmp_path: Path) -> None:
+    repository = _Entities()
+    client = _client(tmp_path, repository)
+
+    created = client.post("/api/v1/categories", json={"label": "Eating out"})
+    assigned = client.patch(
+        "/api/v1/transactions/00000000-0000-0000-0000-00000000000a",
+        json={"category_id": "00000000-0000-0000-0000-000000000016"},
+    )
+
+    assert created.status_code == assigned.status_code == 200
+    assert created.json() == {"category_id": "00000000-0000-0000-0000-000000000016", "label": "Eating out"}
+    assert repository.overrides == [(UUID(int=10), UUID(int=22))]

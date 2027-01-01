@@ -111,6 +111,31 @@ class TransactionPath(BaseModel):
     transaction_id: UUID
 
 
+class BalanceQuery(BaseModel):
+    after: date | None = None
+    before: date | None = None
+    account: str | None = None
+    currency: str | None = Field(default=None, min_length=1, max_length=12)
+
+    @model_validator(mode="after")
+    def validate_date_range(self) -> "BalanceQuery":
+        if self.after is not None and self.before is not None and self.after >= self.before:
+            raise ValueError("after_must_precede_before")
+        return self
+
+
+class BalancePointResponse(BaseModel):
+    transaction_id: UUID
+    transaction_date: date
+    account: str | None
+    currency: str
+    balance_minor: int
+
+
+class BalanceResponse(BaseModel):
+    points: tuple[BalancePointResponse, ...]
+
+
 class SourceEvidenceResponse(BaseModel):
     document: str
     ordinal: int
@@ -130,7 +155,7 @@ class TransactionResponse(BaseModel):
     direction: Direction
     merchant_id: UUID | None
     merchant: str | None
-    category: str
+    category: str | None
     counterparty: str | None
     state: str
     source: SourceEvidenceResponse
@@ -322,6 +347,25 @@ class CategoryResponse(BaseModel):
     lens: tuple[CurrencyFlowResponse, ...]
 
 
+class CategoryCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(min_length=1, max_length=100)
+
+    @field_validator("label")
+    @classmethod
+    def strip_label(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("label_required")
+        return value
+
+
+class CategoryCreateResponse(BaseModel):
+    category_id: UUID
+    label: str
+
+
 class PeoplePlaceResponse(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -365,12 +409,13 @@ class ReviewCandidateResponse(BaseModel):
 
 
 class MerchantCorrectionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     descriptor: str | None = Field(default=None, min_length=1, max_length=500)
-    category_id: UUID | None = None
 
     @model_validator(mode="after")
     def requires_a_change(self) -> "MerchantCorrectionRequest":
-        if self.descriptor is None and self.category_id is None:
+        if self.descriptor is None:
             raise ValueError("merchant_correction_required")
         return self
 

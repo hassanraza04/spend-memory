@@ -23,6 +23,6 @@ describe("LensSummary", () => {
     expect(screen.getAllByText("Net flow")).toHaveLength(2);
     expect(screen.getByText(/AED\s+12\.00/)).toBeTruthy();
     expect(screen.getByText(/-AED\s+10\.00/)).toBeTruthy();
-    expect(screen.getByText(/^PKR\s+5,000$/)).toBeTruthy();
+    expect(screen.getByText(/^PKR\s+50\.00$/)).toBeTruthy();
   });
 });

@@ -23,19 +23,19 @@ describe("ReviewView", () => {
     expect(screen.queryByText("Nothing needs review in this scope.")).toBeNull();
   });
 
-  it("uses an intentional empty state when there is no review work", () => {
+  it("omits the section entirely when there is no review work", () => {
     render(<ReviewView review={[]} />);
 
-    expect(screen.getByText("Nothing needs review in this scope.")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Worth checking" })).toBeNull();
   });
 
-  it("lets a person exclude one chosen transaction from a duplicate", async () => {
+  it("opens exact candidate rows in the activity workspace", async () => {
     const candidate = { candidate_id: "d1", kind: "duplicate" as const, status: "suggested", confidence: 0.91, currency: "AED", amount_minor: 12500, observation_count: 2, date_distance_days: 0, evidence: {}, transaction_ids: ["first-entry", "second-entry"] };
-    const exclude = vi.fn().mockResolvedValue(undefined);
-    render(<ReviewView review={[candidate]} onExclude={exclude} />);
+    const reviewSelection = vi.fn();
+    render(<ReviewView review={[candidate]} onReview={reviewSelection} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Exclude entry 2 from insights" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review selected activity" }));
 
-    expect(exclude).toHaveBeenCalledWith("second-entry");
+    expect(reviewSelection).toHaveBeenCalledWith(["first-entry", "second-entry"]);
   });
 });

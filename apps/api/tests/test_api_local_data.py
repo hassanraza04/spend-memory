@@ -200,7 +200,7 @@ def test_demo_reset_twice_does_not_duplicate_seeded_records(tmp_path: Path) -> N
             """
         ).fetchone()
 
-    assert counts == (1, 41, 9, 13, 9, 9, 9)
+    assert counts == (1, 41, 9, 13, 9, 9, 0)
     assert distinct_counts == (9, 13, 9)
 
 

@@ -68,4 +68,13 @@ describe("FilterControls", () => {
 
     expect(onApply).toHaveBeenCalledWith({ query: "quick", offset: undefined, selected: undefined });
   });
+
+  it("reflects the active tab state when its scope changes", () => {
+    const { rerender } = render(<FilterControls state={{ account: "Daily", currency: "AED" }} onApply={vi.fn()} />);
+
+    rerender(<FilterControls state={{ account: "Savings", currency: "USD" }} onApply={vi.fn()} />);
+
+    expect(screen.getByLabelText("Account")).toHaveProperty("value", "Savings");
+    expect(screen.getByLabelText("Currency")).toHaveProperty("value", "USD");
+  });
 });
