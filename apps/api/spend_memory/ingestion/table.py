@@ -10,9 +10,9 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import combinations, pairwise, permutations
-from statistics import median
+from statistics import median, median_low
 
 from spend_memory.ingestion import columns
 from spend_memory.ingestion.statement import (
@@ -21,7 +21,9 @@ from spend_memory.ingestion.statement import (
     is_balance_label,
 )
 from spend_memory.ingestion.values import (
+    clean_scanned_date,
     currency_from_token,
+    is_month,
     looks_like_date,
     parse_amount,
 )
@@ -46,6 +48,7 @@ class Page:
     number: int
     words: tuple[Word, ...]
     scanned: bool = False
+    decimals: int = 2
 
 
 @dataclass(frozen=True)
@@ -75,6 +78,11 @@ class _Header:
     last_line: int = 0
     coverage: float = 1.0
     named_words: int = 0
+    dates_aligned: bool = False
+
+    @property
+    def useful(self) -> int:
+        return len({column.role for column in self.columns} - {columns.IGNORED, columns.UNKNOWN})
 
     def of(self, *roles: str) -> list[Column]:
         return [column for column in self.columns if column.role in roles]
@@ -98,6 +106,7 @@ class _ReadLine:
     confidence: float
     cells: dict[str, str] = field(default_factory=dict)
     left: float = 0.0
+    has_unread_date: bool = False
 
 
 @dataclass(frozen=True)
@@ -115,6 +124,8 @@ _FOOTER = re.compile(
     r"continued\b|turnover)",
     re.IGNORECASE,
 )
+# A number OCR could not finish. Its row must not borrow the next row's amount.
+_GARBLED_NUMBER = re.compile(r"\d[^\w\s]+\d{2}\W*(?:\s|\Z)")
 _CENTS = re.compile(r"[.,]\d{2,3}\b")
 _BULLETS = "|[]{}_~`‘’“”\"'"
 
@@ -125,6 +136,8 @@ def read_tables(pages: Sequence[Page]) -> TableResult:
     rows: list[TableRow] = []
     header: _Header | None = None
     found_header = False
+    section = ""
+    unnamed: list[Page] = []
     for page in pages:
         lines = group_lines(page.words)
         start = 0
@@ -134,13 +147,73 @@ def read_tables(pages: Sequence[Page]) -> TableResult:
                 body = [
                     line for line in lines[start:stop] if _fingerprint(line) not in repeated
                 ]
-                rows.extend(_read_body(body, header, page))
+                found = _in_section(_read_body(body, header, page), section)
+                if not page.scanned:
+                    _carry_date(rows, found)
+                rows.extend(found)
             if next_header is not None:
+                if header is None and start == 0:
+                    rows.extend(_read_earlier(unnamed, next_header, repeated))
+                above = lines[max(start, next_header.first_line - 3) : next_header.first_line]
+                section = _section_direction(above) or ("" if start else section)
                 header, found_header = next_header, True
                 start = next_header.last_line + 1
+        if header is None:
+            unnamed.append(page)
     if not rows:
         rows = _read_without_header(pages, repeated)
     return TableResult(tuple(rows), found_header)
+
+
+def _read_earlier(
+    pages: Sequence[Page], header: _Header, repeated: set[tuple[str, int]]
+) -> list[TableRow]:
+    """Read pages whose own column names were illegible, if their balances add up."""
+    rows = []
+    for page in pages:
+        lines = [line for line in group_lines(page.words) if _fingerprint(line) not in repeated]
+        found = _read_body(lines, header, page)
+        agreeing, checked = balance_agreement(
+            found, scanned=page.scanned, decimals=page.decimals
+        )
+        if checked and agreeing * 2 > checked:
+            rows.extend(found)
+    return rows
+
+
+def _carry_date(earlier: Sequence[TableRow], rows: Sequence[TableRow]) -> None:
+    date = next((row.date for row in reversed(earlier) if row.date), "")
+    for row in rows:
+        if row.date:
+            return
+        if row.date_is_carried:
+            row.date = date
+
+
+_MONEY_IN_TITLE = re.compile(r"\b(?:deposits?|additions|credits?(?! (?:card|limit))|money in|paid in)\b", re.IGNORECASE)
+_MONEY_OUT_TITLE = re.compile(
+    r"\b(?:withdrawals?|debits?|checks? paid|cheques? paid|purchases|payments made|"
+    r"money out|paid out|fees)\b",
+    re.IGNORECASE,
+)
+
+
+def _section_direction(lines: Sequence[Line]) -> str:
+    """Some banks print money in and money out as separate, titled tables."""
+    for line in reversed(lines):
+        is_in = _MONEY_IN_TITLE.search(line.text) is not None
+        is_out = _MONEY_OUT_TITLE.search(line.text) is not None
+        has_number = any(character.isdigit() for character in line.text)
+        if is_in != is_out and len(line.words) <= 6 and not has_number:
+            return "CR" if is_in else "DR"
+    return ""
+
+
+def _in_section(rows: list[TableRow], section: str) -> list[TableRow]:
+    for row in rows:
+        if section and row.amount and not row.balance and not row.kind:
+            row.kind = section
+    return rows
 
 
 def group_lines(words: Sequence[Word]) -> list[Line]:
@@ -206,7 +279,7 @@ def _find_headers(lines: Sequence[Line]) -> Iterator[_Header]:
         # Windows that share a line are rival readings of the same header.
         rivals = [item for item in candidates if item.first_line <= first.last_line + 1]
         best = max(
-            rivals, key=lambda item: (len(item.columns), item.coverage, item.named_words)
+            rivals, key=lambda item: (item.useful, item.coverage, item.named_words)
         )
         yield best
         candidates = [item for item in candidates if item.first_line > best.last_line]
@@ -230,8 +303,11 @@ def _header_from(lines: Sequence[Line], first_line: int) -> _Header | None:
         return None
     roles = Counter(column.role for column in found)
     has_date = roles[columns.DATE] or roles[columns.VALUE_DATE]
-    has_money = any(roles[role] for role in (columns.DEBIT, columns.CREDIT, columns.AMOUNT))
-    if not has_date or not has_money or len(found) < 3:
+    has_money = any(
+        roles[role]
+        for role in (columns.DEBIT, columns.CREDIT, columns.AMOUNT, columns.PAYMENTS)
+    )
+    if not has_date or not has_money or len(found) - roles[columns.UNKNOWN] < 3:
         return None
     return _Header(
         tuple(_settle_duplicates(found)),
@@ -264,6 +340,8 @@ def _names_in_line(words: Sequence[Word], height: float) -> tuple[list[Column], 
             # Units like "(AED)" belong to the name on their left.
             if found and currency_from_token(words[index].text):
                 named += 1
+            else:
+                found.append(Column(columns.UNKNOWN, words[index].x0, words[index].x1))
             index += 1
     return found, named
 
@@ -278,6 +356,7 @@ def _names_in_stack(lines: Sequence[Line], height: float) -> tuple[list[Column],
                 pieces[-1].append(word)
             else:
                 pieces.append([word])
+        pieces = [part for piece in pieces for part in _split_names(piece)]
         for piece in pieces:
             overlapping = [
                 cell
@@ -292,17 +371,41 @@ def _names_in_stack(lines: Sequence[Line], height: float) -> tuple[list[Column],
     found: list[Column] = []
     named = 0
     for cell in sorted(cells, key=lambda item: min(word.x0 for word in item)):
-        role = columns.column_role(" ".join(word.text for word in cell))
+        role = columns.column_role(
+            " ".join(word.text for word in cell), is_whole_cell=True
+        )
         if role is not None:
             found.append(
                 Column(role, min(w.x0 for w in cell), max(w.x1 for w in cell))
             )
             named += len(cell)
+        else:
+            found.append(
+                Column(columns.UNKNOWN, min(w.x0 for w in cell), max(w.x1 for w in cell))
+            )
     return found, named
+
+
+def _split_names(words: list[Word]) -> list[list[Word]]:
+    """Separate crowded neighbours such as "Credit" and "Ledger Balance"."""
+
+    def role(group: Sequence[Word]) -> str | None:
+        return columns.column_role(" ".join(word.text for word in group))
+
+    if role(words) is None:
+        for index in range(1, len(words)):
+            left, right = role(words[:index]), role(words[index:])
+            if left and right and left != right:
+                return [words[:index], words[index:]]
+    return [words]
 
 
 def _settle_duplicates(found: list[Column]) -> list[Column]:
     """Keep one column per role so that every cell has a single meaning."""
+    roles = columns.settle_payments([column.role for column in found])
+    found = [
+        Column(role, column.x0, column.x1) for role, column in zip(roles, found, strict=True)
+    ]
     settled: list[Column] = []
     seen: set[str] = set()
     roles = {column.role for column in found}
@@ -342,7 +445,9 @@ def _tokens(words: Sequence[Word], *, scanned: bool = False) -> list[_Token]:
                 kind,
                 group[0].x0,
                 group[-1].x1,
-                " ".join(word.text for word in group),
+                ("" if scanned and _is_split_number(group) else " ").join(
+                    word.text for word in group
+                ),
                 min(word.confidence for word in group),
             )
         )
@@ -352,21 +457,53 @@ def _tokens(words: Sequence[Word], *, scanned: bool = False) -> list[_Token]:
 
 def _match_size(words: Sequence[Word], kind: str, height: float, scanned: bool) -> int:
     reach = 1
+    # Letter-spaced type leaves wide gaps inside a date.
+    widest_gap = (1.6 if kind == "date" else 1.2) * height
     while (
-        reach < len(words) and words[reach].x0 - words[reach - 1].x1 <= 1.2 * height
+        reach < len(words) and words[reach].x0 - words[reach - 1].x1 <= widest_gap
     ):
         reach += 1
     for size in range(reach, 0, -1):
         text = " ".join(word.text for word in words[:size])
+        if (
+            size > 1
+            and words[0].text in {"-", "–", "—"}
+            and words[1].x0 - words[0].x1 > 0.5 * height
+        ):
+            continue  # A dash standing for an empty cell, not a minus sign.
         if kind == "date":
-            if looks_like_date(text):
+            following = words[size].text if size < reach else ""
+            if re.search(r"[a-z]\W+\d{2}\Z", text, re.IGNORECASE) and is_month(following):
+                continue  # "20 Dec 21 Dec" is two dates, not one from 2021.
+            if looks_like_date(clean_scanned_date(text) if scanned else text):
                 return size
-        elif parse_amount(text, scanned=scanned) is not None and not (
+        elif scanned and _is_split_number(words[:size]) or parse_amount(text, scanned=scanned) is not None and not (
             # "4471 250.00" is a reference beside an amount, not one number.
-            size > 1 and all(re.search(r"\d", word.text) for word in words[:size])
+            size > 1
+            and all(re.search(r"\d", word.text) for word in words[:size])
+            and not _is_spaced_number(words[:size], height)
         ):
             return size
     return 0
+
+
+def _is_spaced_number(words: Sequence[Word], height: float) -> bool:
+    """Countries that write a decimal comma often put spaces between thousands."""
+    text = " ".join(word.text for word in words)
+    return re.fullmatch(r"[-+]?\d{1,3}(?: \d{3})+,\d{2}[-+]?", text) is not None and all(
+        right.x0 - left.x1 <= 0.6 * height for left, right in pairwise(words)
+    )
+
+
+def _is_split_number(words: Sequence[Word]) -> bool:
+    """OCR can read "586.77" as "586.7 7" when the letters are widely spaced."""
+    joined = "".join(word.text for word in words)
+    return (
+        len(words) > 1
+        and re.search(r"\d[.,]\d?\Z", words[0].text) is not None
+        and re.search(r"\d[.,]\d{2}\D{0,3}\Z", joined) is not None
+        and parse_amount(joined, scanned=True) is not None
+    )
 
 
 def _distance(token: _Token, column: Column) -> float:
@@ -376,9 +513,66 @@ def _distance(token: _Token, column: Column) -> float:
 
 
 def _read_body(lines: Sequence[Line], header: _Header, page: Page) -> list[TableRow]:
+    """Read rows, working out any column whose name is not in the vocabulary."""
+    rows = _read_named(lines, _without_unknown(header), page)
+    missing = [
+        role
+        for role in (columns.DEBIT, columns.CREDIT, columns.BALANCE)
+        if not header.of(role) and not (role != columns.BALANCE and header.of(columns.AMOUNT))
+    ]
+    unknown = [column for column in header.of(columns.UNKNOWN) if _holds_numbers(lines, column)]
+    if not missing or not unknown:
+        return rows
+
+    def quality(candidate: list[TableRow]) -> tuple[int, int]:
+        agreeing, _ = balance_agreement(
+            candidate, scanned=page.scanned, decimals=page.decimals
+        )
+        return agreeing, sum(bool(row.debit_or_credit()) for row in candidate)
+
+    best = quality(rows)
+    size = min(len(missing), len(unknown))
+    for chosen in combinations(unknown, size):
+        for roles in permutations(missing, size):
+            named = dict(zip(chosen, roles, strict=True))
+            guess = _without_unknown(
+                replace(
+                    header,
+                    columns=tuple(
+                        replace(column, role=named[column]) if column in named else column
+                        for column in header.columns
+                    ),
+                )
+            )
+            candidate = _read_named(lines, guess, page)
+            if quality(candidate) > best:
+                rows, best = candidate, quality(candidate)
+    return rows
+
+
+def _without_unknown(header: _Header) -> _Header:
+    return replace(
+        header,
+        columns=tuple(
+            replace(column, role=columns.IGNORED) if column.role == columns.UNKNOWN else column
+            for column in header.columns
+        ),
+    )
+
+
+def _holds_numbers(lines: Sequence[Line], column: Column) -> bool:
+    return any(
+        token.kind == "money" and token.x1 > column.x0 and token.x0 < column.x1
+        for line in lines
+        for token in _tokens(line.words)
+    )
+
+
+def _read_named(lines: Sequence[Line], header: _Header, page: Page) -> list[TableRow]:
     if not lines:
         return []
     tokenized = [_tokens(line.words, scanned=page.scanned) for line in lines]
+    header = _align_dates(header, tokenized)
     numeric = header.of(*columns.NUMERIC)
     height = _text_height([word for line in lines for word in line.words])
     left_edge = min(column.x0 for column in numeric) - 2 * height
@@ -403,7 +597,9 @@ def _read_body(lines: Sequence[Line], header: _Header, page: Page) -> list[Table
             page.number,
             height,
         )
-        agreeing, _checked = balance_agreement(rows, scanned=page.scanned)
+        agreeing, _checked = balance_agreement(
+            rows, scanned=page.scanned, decimals=page.decimals
+        )
         score = (agreeing, -cost)
         if best is None or score > best[0]:
             best = (score, rows)
@@ -466,10 +662,52 @@ def _placements(
     return sorted(options, key=lambda option: option[0])[:12]
 
 
+def _align_dates(header: _Header, lines: Sequence[Sequence[_Token]]) -> _Header:
+    """Move the two date columns to where rows with both dates print them."""
+    if not (header.of(columns.DATE) and header.of(columns.VALUE_DATE)):
+        return header
+    pairs = [
+        dates
+        for tokens in lines
+        if len(dates := [token for token in tokens if token.kind == "date"]) == 2
+    ]
+    if not pairs:
+        return header
+    first, second = (
+        (
+            median_low([pair[side].x0 for pair in pairs]),
+            median_low([pair[side].x1 for pair in pairs]),
+        )
+        for side in (0, 1)
+    )
+    left_role = min(
+        header.of(columns.DATE, columns.VALUE_DATE), key=lambda column: column.x0
+    ).role
+    return replace(
+        header,
+        columns=tuple(
+            Column(column.role, *(first if column.role == left_role else second))
+            if column.role in {columns.DATE, columns.VALUE_DATE}
+            else column
+            for column in header.columns
+        ),
+        dates_aligned=True,
+    )
+
+
 def _row_date(tokens: Sequence[_Token], header: _Header) -> _Token | None:
     """The token under the date column, if this line starts a row."""
-    others = [column for column in header.columns if column.role != columns.VALUE_DATE]
+    others = [
+        column
+        for column in header.columns
+        if header.dates_aligned or column.role != columns.VALUE_DATE
+    ]
     found = []
+    if not header.of(columns.VALUE_DATE):
+        # The first of two adjacent dates is the transaction's own date.
+        dates = [token for token in tokens if token.kind == "date"]
+        if len(dates) == 2 and tokens[tokens.index(dates[0]) + 1] is dates[1]:
+            tokens = dates[:1]
     for token in tokens:
         if token.kind != "date":
             continue
@@ -522,6 +760,12 @@ def _place(
         confidence=confidence if page.scanned else 1.0,
         cells={role: " ".join(texts) for role, texts in cells.items()},
         left=line.words[0].x0 if left is None else left,
+        has_unread_date=row_date is None
+        and any(
+            re.search(r"\d", token.text) and token.x0 < column.x1 and token.x1 > column.x0
+            for token in tokens
+            for column in header.of(columns.DATE)
+        ),
     )
 
 
@@ -560,7 +804,11 @@ def _assemble(lines: Sequence[_ReadLine], page_number: int, height: float) -> li
             continue
         elif has_amount and anchors:
             previous = anchors[-1][1]
-            if not previous.debit_or_credit() and not is_balance_label(previous.description):
+            if (
+                not previous.debit_or_credit()
+                and not is_balance_label(previous.description)
+                and not _GARBLED_NUMBER.search(previous.source_text)
+            ):
                 previous.debit = cells.get(columns.DEBIT, "")
                 previous.credit = cells.get(columns.CREDIT, "")
                 previous.amount = cells.get(columns.AMOUNT, "")
@@ -571,8 +819,14 @@ def _assemble(lines: Sequence[_ReadLine], page_number: int, height: float) -> li
             elif previous.date:
                 # Some banks print a date once for all of that day's rows.
                 row = _row(line, page_number)
-                row.date, row.date_is_carried = previous.date, True
+                if not line.has_unread_date:
+                    row.date, row.date_is_carried = previous.date, True
                 anchors.append((index, row))
+        elif has_amount and columns.VALUE_DATE in cells:
+            # The day started on the page before, which read_tables looks up.
+            row = _row(line, page_number)
+            row.date_is_carried = True
+            anchors.append((index, row))
     _attach_wrapped_text(lines, anchors, height)
     rows = [row for _, row in anchors]
     for number, row in enumerate(rows, start=1):
@@ -644,13 +898,13 @@ def _attach_wrapped_text(
         else:
             split = 0
         reach = lines[start].middle if above else 0.0
-        for index in between[:split]:
+        for index in between[:split] if above else ():
             if lines[index].middle - reach > limit:
                 break
             _append(above, lines[index])
             reach = lines[index].middle
         reach = lines[stop].middle if below else 0.0
-        for index in reversed(between[split:]):
+        for index in reversed(between[split:]) if below else ():
             if reach - lines[index].middle > limit:
                 break
             _append(below, lines[index], before=True)
@@ -712,13 +966,17 @@ def _read_without_header(
                 text = Column(columns.DESCRIPTION, date_column.x1 + 1, bands[0][0] - 1)
                 header = _Header((date_column, text, *named))
                 candidate = _read_body(lines, header, page)
-                agreeing, _ = balance_agreement(candidate, scanned=page.scanned)
+                agreeing, _ = balance_agreement(
+                    candidate, scanned=page.scanned, decimals=page.decimals
+                )
                 if best is None or agreeing > best[0]:
                     best = (agreeing, candidate)
             if best is not None:
                 rows.extend(best[1])
         agreeing, checked = balance_agreement(
-            rows, scanned=any(page.scanned for page in pages)
+            rows,
+            scanned=any(page.scanned for page in pages),
+            decimals=pages[0].decimals,
         )
         if checked >= 3 and agreeing >= 0.9 * checked:
             return rows
