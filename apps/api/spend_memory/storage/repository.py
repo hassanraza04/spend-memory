@@ -313,49 +313,14 @@ class ImportRepository:
             _import_gate(import_key),
             _document_file_lock(self.data_directory.resolve(), document_sha256),
         ):
-            with (
-                database_write_lock(self.database_path),
-                open_database(self.database_path) as connection,
-            ):
-                existing = connection.execute(
-                    """
-                    SELECT d.document_id, r.run_id,
-                           (SELECT count(*)
-                            FROM raw_transactions t
-                            WHERE t.import_run_id = r.run_id)
-                    FROM source_documents d
-                    JOIN import_runs r ON r.document_id = d.document_id
-                    WHERE d.sha256_hex = ?
-                      AND r.parser_id = ?
-                      AND r.parser_version = ?
-                    """,
-                    [document_sha256, parser_id, parser_version],
-                ).fetchone()
-            if existing is None:
-                return None
-            try:
-                self._ensure_document_file(
-                    document=document,
-                    document_sha256=document_sha256,
-                    final_path=final_path,
-                )
-            except Exception:  # noqa: BLE001
-                self._record_error(
-                    document_sha256=document_sha256,
-                    filename=filename,
-                    declared_mime_type=declared_mime_type,
-                    parser_id=parser_id,
-                    parser_version=parser_version,
-                    code="storage_failed",
-                )
-                raise ImportRepositoryError("storage_failed") from None
-            return ImportResult(
-                document_id=existing[0],
-                run_id=existing[1],
-                transaction_count=existing[2],
-                was_already_imported=True,
+            return self._reuse_existing_run(
+                document=document,
+                filename=filename,
+                declared_mime_type=declared_mime_type,
                 parser_id=parser_id,
                 parser_version=parser_version,
+                document_sha256=document_sha256,
+                final_path=final_path,
             )
 
     def record_isolated_parse_error(
@@ -498,6 +463,77 @@ class ImportRepository:
             raise ImportRepositoryError("storage_failed")
         return document, filename, mime_type
 
+    def _reuse_existing_run(
+        self,
+        *,
+        document: bytes,
+        filename: str,
+        declared_mime_type: str,
+        parser_id: str,
+        parser_version: str,
+        document_sha256: str,
+        final_path: Path,
+    ) -> ImportResult | None:
+        """Return an exact stored run, and make it the document's active one."""
+        with (
+            database_write_lock(self.database_path),
+            open_database(self.database_path) as connection,
+        ):
+            existing = connection.execute(
+                """
+                SELECT d.document_id, r.run_id, r.is_active,
+                       (SELECT count(*)
+                        FROM raw_transactions t
+                        WHERE t.import_run_id = r.run_id)
+                FROM source_documents d
+                JOIN import_runs r ON r.document_id = d.document_id
+                WHERE d.sha256_hex = ?
+                  AND r.parser_id = ?
+                  AND r.parser_version = ?
+                """,
+                [document_sha256, parser_id, parser_version],
+            ).fetchone()
+        if existing is None:
+            return None
+        document_id, run_id, is_active, transaction_count = existing
+        try:
+            self._ensure_document_file(
+                document=document,
+                document_sha256=document_sha256,
+                final_path=final_path,
+            )
+            if not is_active:
+                self._activate_run(document_id, run_id)
+        except Exception:  # noqa: BLE001
+            self._record_error(
+                document_sha256=document_sha256,
+                filename=filename,
+                declared_mime_type=declared_mime_type,
+                parser_id=parser_id,
+                parser_version=parser_version,
+                code="storage_failed",
+            )
+            raise ImportRepositoryError("storage_failed") from None
+        return ImportResult(
+            document_id=document_id,
+            run_id=run_id,
+            transaction_count=transaction_count,
+            was_already_imported=True,
+            parser_id=parser_id,
+            parser_version=parser_version,
+        )
+
+    def _activate_run(self, document_id: UUID, run_id: UUID) -> None:
+        with (
+            database_write_lock(self.database_path),
+            open_database(self.database_path) as connection,
+        ):
+            # One statement, so the document always has exactly one active run.
+            connection.execute(
+                "UPDATE import_runs SET is_active = (run_id = ?) WHERE document_id = ?",
+                [run_id, document_id],
+            )
+
     def _import_validated_document(
         self,
         *,
@@ -511,49 +547,17 @@ class ImportRepository:
         storage_filename: str,
         final_path: Path,
     ) -> ImportResult:
-        with (
-            database_write_lock(self.database_path),
-            open_database(self.database_path) as connection,
-        ):
-            existing = connection.execute(
-                """
-                SELECT d.document_id, r.run_id,
-                       (SELECT count(*)
-                        FROM raw_transactions t
-                        WHERE t.import_run_id = r.run_id)
-                FROM source_documents d
-                JOIN import_runs r ON r.document_id = d.document_id
-                WHERE d.sha256_hex = ?
-                  AND r.parser_id = ?
-                  AND r.parser_version = ?
-                """,
-                [document_sha256, parser_id, parser_version],
-            ).fetchone()
+        existing = self._reuse_existing_run(
+            document=document,
+            filename=filename,
+            declared_mime_type=declared_mime_type,
+            parser_id=parser_id,
+            parser_version=parser_version,
+            document_sha256=document_sha256,
+            final_path=final_path,
+        )
         if existing is not None:
-            try:
-                self._ensure_document_file(
-                    document=document,
-                    document_sha256=document_sha256,
-                    final_path=final_path,
-                )
-            except Exception:  # noqa: BLE001
-                self._record_error(
-                    document_sha256=document_sha256,
-                    filename=filename,
-                    declared_mime_type=declared_mime_type,
-                    parser_id=parser_id,
-                    parser_version=parser_version,
-                    code="storage_failed",
-                )
-                raise ImportRepositoryError("storage_failed") from None
-            return ImportResult(
-                document_id=existing[0],
-                run_id=existing[1],
-                transaction_count=existing[2],
-                was_already_imported=True,
-                parser_id=parser_id,
-                parser_version=parser_version,
-            )
+            return existing
 
         document_id = uuid4()
         run_id = uuid4()

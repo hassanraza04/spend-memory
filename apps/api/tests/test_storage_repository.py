@@ -1069,7 +1069,7 @@ def test_concurrent_parser_versions_cannot_remove_a_successful_source_file(
     assert not (data_directory / ".locks").exists()
 
 
-def test_new_parser_version_reprocesses_and_is_the_only_active_run(
+def test_the_latest_requested_parser_version_is_the_only_active_run(
     tmp_path: Path,
 ) -> None:
     repository = _repository_module()
@@ -1158,8 +1158,8 @@ def test_new_parser_version_reprocesses_and_is_the_only_active_run(
     assert version_one.parse_calls == 1
     assert version_two.parse_calls == 1
     assert runs == [
-        (first.run_id, "1.0", False),
-        (second.run_id, "2.0", True),
+        (first.run_id, "1.0", True),
+        (second.run_id, "2.0", False),
     ]
     assert second_raw_values == (
         sha256(CSV_DOCUMENT).hexdigest(),

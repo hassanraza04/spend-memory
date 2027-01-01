@@ -5,6 +5,8 @@ from pathlib import Path
 
 import duckdb
 import pytest
+from app.main import create_app
+from fastapi.testclient import TestClient
 from spend_memory.api.dependencies import LocalSettings, get_ingestion_service
 from spend_memory.ingestion.service import IngestionService
 from spend_memory.storage.repository import ImportRepositoryError
@@ -59,6 +61,28 @@ def test_asks_for_a_currency_then_imports_with_it(
 
     assert result.transaction_count == 2
     assert _query(service, "SELECT DISTINCT currency_text FROM raw_transactions") == [("GBP",)]
+
+
+def test_choosing_an_earlier_currency_again_makes_it_the_active_one(tmp_path: Path) -> None:
+    client = TestClient(create_app(tmp_path / "test.duckdb", tmp_path / "data"))
+
+    def upload(currency: str) -> bool:
+        response = client.post(
+            "/api/v1/imports",
+            files={"file": ("export.csv", CSV, "text/csv")},
+            data={"currency": currency},
+        )
+        assert response.status_code == 201
+        return response.json()["was_already_imported"]
+
+    assert [upload(currency) for currency in ("GBP", "USD", "GBP")] == [False, False, True]
+    with duckdb.connect(str(tmp_path / "test.duckdb"), read_only=True) as connection:
+        assert connection.execute(
+            "SELECT currency, count(*) FROM analytics.mart_unverified_transactions GROUP BY ALL"
+        ).fetchall() == [("GBP", 2)]
+        assert connection.execute(
+            "SELECT parser_version FROM import_runs WHERE is_active"
+        ).fetchall() == [("1.0+GBP",)]
 
 
 def test_refuses_an_unknown_currency(service: IngestionService) -> None:
