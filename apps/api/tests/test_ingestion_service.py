@@ -426,8 +426,19 @@ def _assert_process_is_gone(process_id_path: Path) -> None:
             os.kill(process_id, 0)
         except ProcessLookupError:
             return
+        if _is_zombie(process_id):
+            return
         time.sleep(0.01)
     pytest.fail(f"process {process_id} is still alive")
+
+
+def _is_zombie(process_id: int) -> bool:
+    """A killed orphan stays visible on Linux until init reaps it."""
+    try:
+        stat = Path(f"/proc/{process_id}/stat").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return stat.rpartition(")")[2].split()[0] == "Z"
 
 
 def _run_import_in_outer_process(
