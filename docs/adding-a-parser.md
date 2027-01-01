@@ -19,4 +19,15 @@ Receipt-image and transaction-screenshot fixture adapters are intentionally expe
 
 The import screen can preview recognized synthetic CSV source rows before a user confirms import. It is a display-only preview. The local API validates and parses the chosen file again at import time, and it never silently corrects a row.
 
-The built-in UBL Account Statement PDF parser is an example of a flexible tabular parser. It uses the `DATE`, `PARTICULARS`, `DEBIT`, `CREDIT`, and `BALANCE` headers on the same row, joins wrapped particulars, ignores a first opening-balance row with no debit or credit amount, accepts dash placeholders, and preserves decimal PKR amounts exactly through `normalized_amount_text`. Its tests use only generated synthetic PDFs. Do not add a real statement to the repository.
+## Check the general readers first
+
+Most banks do not need a parser of their own. Two general readers handle any layout that has a transaction table:
+
+- `statement-table-pdf` reads text PDFs and scans. It finds the column names, lines up the numbers under them, and uses the running balance to confirm the layout and the sign of each amount.
+- `bank-csv` reads CSV exports with any delimiter and common column names.
+
+Both keep the printed text and also store `normalized_date_text` (ISO date) and `normalized_amount_text` (signed minor units). A row that cannot be confirmed gets an `extraction_confidence` of 0.5 or less. A statement that cannot be read raises a `StatementParserError` whose code says why, and the import screen shows that reason.
+
+If a bank uses a column name the readers do not know, add it to `VOCABULARY` in `ingestion/columns.py`. If the layout itself is new, add a made-up copy of it to `evaluations/statement_layouts.py`, then fix the reader until the test passes. [The coverage report](../evaluations/artifacts/STATEMENT_COVERAGE.md) says what is measured and how to run it again.
+
+Never add a real statement to the repository.
