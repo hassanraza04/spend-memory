@@ -12,7 +12,7 @@ test("explores the synthetic demo with source evidence and an individual categor
   const searched = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/search"));
   await page.getByRole("button", { name: "Apply filters" }).click();
   expect((await searched).ok()).toBe(true);
-  await expect(page.getByRole("region", { name: "Result summary" })).toBeVisible();
+  await expect(page.getByText("1 trusted entry", { exact: true })).toBeVisible();
   const rows = page.getByRole("row", { name: /MetroMart/ });
   await expect(rows.first()).toBeVisible();
   await expect(rows.first()).not.toContainText("METRO MART MARKET");
