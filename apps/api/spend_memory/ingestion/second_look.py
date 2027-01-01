@@ -10,6 +10,7 @@ import re
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from itertools import pairwise
 from statistics import median
 from typing import Protocol
 
@@ -19,8 +20,11 @@ from spend_memory.ingestion.ocr_words import OcrWord
 from spend_memory.ingestion.page_image import INK, runs
 from spend_memory.ingestion.values import (
     clean_scanned_date,
+    currency_from_token,
     date_parts,
     is_currency_unit,
+    is_month,
+    parse_amount,
 )
 
 UNREAD = "?"
@@ -70,7 +74,7 @@ def look_again(
     certain = [
         index
         for index, word in enumerate(words)
-        if word.confidence >= _GUESS or not any(_covers(cell, word) for cell in unread)
+        if word.confidence >= _GUESS or not any(_overlaps(cell, word) for cell in unread)
     ]
     read = _cells(words, certain, slope, height)
     cells = _merged(
@@ -92,7 +96,7 @@ def look_again(
     skipped = [cell for cell in others if cell not in dated and not cell.words]
 
     changed: dict[_Cell, OcrWord | None] = {}
-    letters = _usual_letters([cell.text for cell in figures])
+    letters = _letters([cell.text for cell in figures])
     readings: dict[_Cell, list[str]] = {cell: [] for cell in figures}
     for picture in pictures:
         # The last picture is only for the figures that are still in doubt.
@@ -107,12 +111,19 @@ def look_again(
             changed[cell] = _settle_figure(cell, readings[cell], letters, decimals)
     plain = [*dated, *skipped]
     plain_readings = [_read_cells(plain, picture, "") for picture in pictures[:2]]
+    dates = {
+        cell: [reading[number][0] for reading in plain_readings]
+        for number, cell in enumerate(dated)
+    }
+    disputed = [
+        cell for cell in dated if len({_date(text) for text in (cell.text, *dates[cell])} - {None}) > 1
+    ]
+    for cell, (text, _) in zip(disputed, _read_cells(disputed, pictures[2], ""), strict=True):
+        dates[cell].append(text)
     for number, cell in enumerate(plain):
         found = [reading[number] for reading in plain_readings]
         changed[cell] = (
-            _settle_date(cell, [text for text, _ in found])
-            if number < len(dated)
-            else _settle_text(cell, found)
+            _settle_date(cell, dates[cell]) if cell in dates else _settle_text(cell, found)
         )
     replaced = {index for cell, word in changed.items() if word for index in cell.words}
     settled = [word for cell, word in changed.items() if word and cell.words]
@@ -123,7 +134,7 @@ def look_again(
     replaced |= {
         index
         for index, word in enumerate(words)
-        if word.confidence < _GUESS and any(_covers(other, word) for other in final)
+        if word.confidence < _GUESS and any(_overlaps(other, word) for other in final)
     }
     return (
         *(word for index, word in enumerate(words) if index not in replaced),
@@ -148,6 +159,15 @@ def _covers(one: OcrWord | _Cell, other: OcrWord) -> bool:
     return (
         min(one.x1, other.x1) - max(one.x0, other.x0) > 0.3 * (other.x1 - other.x0)
         and min(one.y1, other.y1) - max(one.y0, other.y0) > 0.3 * (one.y1 - one.y0)
+    )
+
+
+def _overlaps(one: OcrWord | _Cell, other: OcrWord) -> bool:
+    """Whether the smaller of the two lies on the other, such as an amount on a garbled line."""
+    return min(one.x1, other.x1) - max(one.x0, other.x0) > 0.3 * min(
+        one.x1 - one.x0, other.x1 - other.x0
+    ) and min(one.y1, other.y1) - max(one.y0, other.y0) > 0.3 * min(
+        one.y1 - one.y0, other.y1 - other.y0
     )
 
 
@@ -184,7 +204,45 @@ def _cells(
                 group = []
             group.append(index)
         cells.append(_cell(words, group))
-    return cells
+    return _with_whole_dates(cells, height)
+
+
+def _with_whole_dates(cells: Sequence[_Cell], height: float) -> list[_Cell]:
+    """Join a date whose day, month and year stand apart, as in typewriter print."""
+    joined: list[_Cell] = []
+    index = 0
+    while index < len(cells):
+        size = 1
+        for count in (4, 3, 2):
+            group = cells[index : index + count]
+            if (
+                len(group) == count
+                and all(
+                    -height < right.x0 - left.x1 <= 1.6 * height
+                    for left, right in pairwise(group)
+                )
+                and _date(" ".join(cell.text for cell in group))
+                and not (
+                    # "20 Dec 21 Dec" is two dates, not one from 2021.
+                    index + count < len(cells) and is_month(cells[index + count].text)
+                )
+            ):
+                size = count
+                break
+        group = cells[index : index + size]
+        joined.append(
+            _Cell(
+                group[0].x0,
+                min(cell.y0 for cell in group),
+                group[-1].x1,
+                max(cell.y1 for cell in group),
+                tuple(word for cell in group for word in cell.words),
+                " ".join(cell.text for cell in group),
+                min(cell.confidence for cell in group),
+            )
+        )
+        index += size
+    return joined
 
 
 def _cell(words: Sequence[OcrWord], indexes: Sequence[int]) -> _Cell:
@@ -351,7 +409,7 @@ def _unit(text: str) -> str:
     return match.group() if match and is_currency_unit(match[1]) else ""
 
 
-def _usual_letters(texts: Sequence[str]) -> str:
+def _letters(texts: Sequence[str]) -> str:
     """Units and CR or DR printed against the amounts, which a cutting must allow for."""
     counts = Counter(
         character
@@ -359,7 +417,13 @@ def _usual_letters(texts: Sequence[str]) -> str:
         for character in set(re.sub(r"[\d.,()\-+\s'|]", "", text))
         if character.isalpha() or character in "$£€₹₨"
     )
-    return "".join(sorted(key for key, count in counts.items() if count * 5 >= len(texts) and count > 1))
+    usual = {key for key, count in counts.items() if count * 5 >= len(texts) and count > 1}
+    for text in texts:
+        usual |= set(_unit(text)) - set(" .")
+    # One refund marked CR among many payments must not lose its mark.
+    if any(not text or re.search(r"[A-Za-z]", text) for text in texts):
+        usual |= set("CDR")
+    return "".join(sorted(usual))
 
 
 def _usual_decimals(texts: Sequence[str]) -> int:
@@ -405,7 +469,24 @@ def _is_same(one: str | None, other: str | None) -> bool:
 
 def _sign(text: str) -> str:
     before, after = re.match(r"(\D*).*?(\D*)\Z", text, re.DOTALL).groups()
-    return "-" if _MINUS.search(before) or re.search(r"[-−–—]", after) else ""
+    if _MINUS.search(before) or re.search(r"[-−–—]", after):
+        return "-"
+    return "+" if "+" in before + after else ""
+
+
+def _unit_and_mark(text: str) -> tuple[str | None, str]:
+    """The currency, and CR or DR, with ? for letters that are neither."""
+    unit = _unit(text)
+    # An S or O right beside the digits is one of them, misread.
+    text = re.sub(r"(?<![A-Za-z])[SBOIlZ](?=[\d.,])|(?<=[\d.,])[SBOIlZ](?![A-Za-z])", "0", text)
+    before, after = (
+        re.sub(r"[^A-Za-z]", "", part).upper()
+        for part in re.match(r"(\D*).*?(\D*)\Z", text[len(unit) :], re.DOTALL).groups()
+    )
+    currency = currency_from_token(unit) if unit else None
+    if after and is_currency_unit(after):
+        currency, after = currency_from_token(after), ""
+    return currency, after if not before and after in {"", "CR", "DR"} else "?"
 
 
 def _settle_figure(
@@ -427,9 +508,21 @@ def _settle_figure(
     is_agreed = votes[chosen] >= (3 if others_read else 2) and (
         digits[0] is None or _is_same(digits[0], digits[chosen])
     )
+    same = [item for item in digits if _is_same(item, digits[chosen])]
+    # Every digit needs two readings. One that was read as a letter does not count.
+    is_agreed &= all(sum(item[place] != "?" for item in same) > 1 for place in range(len(same[0])))
     agreeing = [
         text for text, item in zip(texts, digits, strict=True) if _is_same(item, digits[chosen])
     ]
+    printed = {_unit_and_mark(text) for text in agreeing}
+    is_agreed &= len(printed) == 1 and not any(mark == "?" for _, mark in printed)
+    if digits[0] is None and printed == {(None, "")}:
+        # The lost letters may have been a currency, or a CR that no cutting could show.
+        is_agreed &= "C" in letters and len(re.findall(r"[A-Za-z]", cell.text)) < 2
+    if chosen == 0 and len(agreeing) > 2 and _unit_and_mark(cell.text) == (None, ""):
+        others_printed = {_unit_and_mark(text) for text in agreeing[1:]}
+        if len(others_printed) == 1 and others_printed != {(None, "")}:
+            chosen = texts.index(agreeing[1], 1)
     signs = [_sign(text) for text in agreeing]
     if chosen == 0 and not signs[0] and len(signs) > 2 and signs[1] and len(set(signs[1:])) == 1:
         # Both cuttings show a sign that the first reading took for a smudge.
@@ -444,6 +537,9 @@ def _settle_figure(
         text = unit.strip() + " " + text
     # Smudges beside the number and gaps inside it would hide that it is an amount.
     text = re.sub(r"(?<=[\d.,])\s+(?=[\d.,])", "", re.sub(r"\A[^\w+\-−–—~($£€₹₨]+", "", text))
+    if parse_amount(text, scanned=True) is None:
+        # Smudges would hide the amount, and with it the whole row.
+        text = next((other for other in agreeing if parse_amount(other, scanned=True)), text)
     if is_agreed and len(set(signs)) == 1:
         return _word(cell, text, max(cell.confidence, _AGREED))
     return _word(cell, text, min(cell.confidence, _DOUBTFUL) if cell.words else _DOUBTFUL)
@@ -458,13 +554,15 @@ def _settle_date(cell: _Cell, others: Sequence[str]) -> OcrWord | None:
     dates = [_date(text) for text in texts]
     known = [item for item in dates if item]
     if not known:
+        if cell.words:
+            return _word(cell, cell.text, min(cell.confidence, _DOUBTFUL)) if re.search(r"\d", cell.text) else None
         # Leave a mark, so that the row is not taken to have no date of its own.
-        return None if cell.words else _word(cell, UNREAD, 0.0)
+        return _word(cell, UNREAD, 0.0)
     value, votes = Counter(known).most_common(1)[0]
     chosen = 0 if dates[0] and votes < 2 else dates.index(value)
-    if votes >= 2 and dates[0] in {None, value}:
+    if votes >= (3 if votes < len(known) else 2) and dates[0] in {None, value}:
         return _word(cell, texts[chosen], max(cell.confidence, _AGREED))
-    return _word(cell, texts[chosen], _DOUBTFUL)
+    return _word(cell, texts[chosen], min(cell.confidence, _DOUBTFUL) if cell.words else _DOUBTFUL)
 
 
 def _settle_text(cell: _Cell, readings: Sequence[tuple[str, float]]) -> OcrWord | None:
