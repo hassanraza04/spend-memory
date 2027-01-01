@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from collections import Counter
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
@@ -217,8 +218,18 @@ def looks_like_date(text: str) -> bool:
     return any(_possible(parts) for parts in _matches(text))
 
 
+def date_parts(text: str) -> tuple[str, ...] | None:
+    """What a date says, whichever way it is punctuated, or None if it is not a date."""
+    for parts in _matches(text):
+        if _possible(parts):
+            named = (parts.get(key) or "" for key in ("first", "second", "day", "month", "year"))
+            return tuple(value.lower()[:4 if value.isdigit() else 3].lstrip("0") for value in named)
+    return None
+
+
 def clean_scanned_date(text: str) -> str:
-    """Repair a day whose zero was read as the letter O, or as both."""
+    """Drop specks read as points, and repair a zero read as the letter O, or as both."""
+    text = text.strip(" .,:;'|")
     return re.sub(r"\A[OoQ0]+(?=\d)", "0", text) if re.match(r"[OoQ]", text) else text
 
 
@@ -385,6 +396,43 @@ class DateReader:
                 return "dmy"
         self.assumed_order = True
         return "mdy" if currency == "USD" else "dmy"
+
+
+def out_of_order(days: Sequence[date | None]) -> set[int]:
+    """Rows whose date breaks a run that is otherwise in order, oldest or newest first.
+
+    Where leaving out either of two rows would restore the order, both are returned.
+    """
+    known = [(index, day.toordinal()) for index, day in enumerate(days) if day]
+    found = min(
+        (_breaks([(index, way * day) for index, day in known]) for way in (1, -1)), key=len
+    )
+    return found if len(found) * 5 <= len(known) else set()
+
+
+def _breaks(days: Sequence[tuple[int, int]]) -> set[int]:
+    """Rows that are not in every longest ordered run."""
+    before = _run_sizes([day for _, day in days])
+    after = _run_sizes([-day for _, day in reversed(days)])[::-1]
+    longest = max(before, default=0)
+    places = Counter(
+        size for size, rest in zip(before, after, strict=True) if size + rest - 1 == longest
+    )
+    return {
+        index
+        for (index, _), size, rest in zip(days, before, after, strict=True)
+        if size + rest - 1 < longest or places[size] > 1
+    }
+
+
+def _run_sizes(days: Sequence[int]) -> list[int]:
+    """For every day, the size of the longest ordered run that ends with it."""
+    sizes, last = [], []
+    for day in days:
+        place = bisect_right(last, day)
+        last[place : place + 1] = [day]
+        sizes.append(place + 1)
+    return sizes
 
 
 def _chronological_span(rows: list[dict[str, str | None]], order: str) -> int | None:
