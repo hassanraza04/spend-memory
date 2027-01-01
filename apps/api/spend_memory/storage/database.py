@@ -19,23 +19,36 @@ import duckdb
 
 
 class _DatabaseGate:
-    def __init__(self) -> None:
+    def __init__(self, database_path: Path) -> None:
         self.write_lock = Lock()
         self.job_lock = RLock()
+        self._database_path = database_path
         self._changed = Condition()
+        self._database: duckdb.DuckDBPyConnection | None = None
         self._open_connections = 0
         self._exclusive = False
 
     @contextmanager
-    def shared(self) -> Iterator[None]:
+    def connection(self, *, create: bool) -> Iterator[duckdb.DuckDBPyConnection]:
+        # DuckDB fails when one thread opens a file while another is closing it,
+        # so the file is opened by the first user and closed by the last one.
         with self._changed:
             self._changed.wait_for(lambda: not self._exclusive)
+            if self._database is None:
+                if not create and not self._database_path.exists():
+                    raise duckdb.CatalogException("local database does not exist")
+                self._database = duckdb.connect(str(self._database_path))
+            connection = self._database.cursor()
             self._open_connections += 1
         try:
-            yield
+            yield connection
         finally:
             with self._changed:
+                connection.close()
                 self._open_connections -= 1
+                if self._open_connections == 0:
+                    self._database.close()
+                    self._database = None
                 self._changed.notify_all()
 
     @contextmanager
@@ -61,7 +74,7 @@ def _gate_for(database_path: Path) -> _DatabaseGate:
     with _GATES_LOCK:
         gate = _GATES.get(key)
         if gate is None:
-            gate = _DatabaseGate()
+            gate = _DatabaseGate(Path(key))
             _GATES[key] = gate
         return gate
 
@@ -72,14 +85,10 @@ def open_database(
 ) -> Iterator[duckdb.DuckDBPyConnection]:
     """Open a connection that can run alongside others in this process.
 
-    DuckDB rejects mixing read-only and read-write connections to one file, so
-    every connection uses the same mode. Do not nest calls in one thread.
+    Do not nest calls in one thread: waiting exclusive work would block them.
     """
-    with _gate_for(database_path).shared():
-        if not create and not Path(database_path).exists():
-            raise duckdb.CatalogException("local database does not exist")
-        with duckdb.connect(str(database_path)) as connection:
-            yield connection
+    with _gate_for(database_path).connection(create=create) as connection:
+        yield connection
 
 
 @contextmanager

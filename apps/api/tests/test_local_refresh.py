@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event, Thread
 
@@ -120,3 +121,15 @@ def test_opening_a_deleted_workspace_does_not_recreate_it(tmp_path: Path) -> Non
     with pytest.raises(duckdb.CatalogException), open_database(database_path):
         pass
     assert not database_path.exists()
+
+
+def test_parallel_reads_right_after_an_import_all_succeed(tmp_path: Path) -> None:
+    client = TestClient(create_app(tmp_path / "spend-memory.duckdb", tmp_path / "data"))
+    source = REPOSITORY_ROOT / "sample_data/source/aed_january_2026.csv"
+    paths = ["transactions", "transactions?limit=1", "lens", "unverified-statements"] * 2
+
+    client.post("/api/v1/imports", files={"file": (source.name, source.read_bytes(), "text/csv")})
+    with ThreadPoolExecutor(len(paths)) as pool:
+        responses = list(pool.map(lambda path: client.get(f"/api/v1/{path}"), paths))
+
+    assert [response.status_code for response in responses] == [200] * len(paths)
