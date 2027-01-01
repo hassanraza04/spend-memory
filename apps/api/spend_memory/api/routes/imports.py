@@ -22,6 +22,32 @@ _IMPORT_ERRORS = {
     "mime_type_mismatch": (422, "The file type does not match its contents."),
     "unsupported_document": (422, "This document is not supported."),
     "unsupported": (422, "This statement layout is not supported yet."),
+    "no_transaction_table": (
+        422,
+        "We could not find a transaction table with a date and amount column in this file.",
+    ),
+    "no_transactions": (422, "We found the transaction table, but it has no transactions."),
+    "rows_unreadable": (
+        422,
+        "Too many rows had a date or amount we could not read, so nothing was imported.",
+    ),
+    "currency_not_found": (
+        422,
+        "This statement does not say which currency it uses. Choose it to continue.",
+    ),
+    "unknown_currency": (422, "That currency is not supported."),
+    "direction_not_found": (
+        422,
+        "The amounts do not show which are money in and which are money out.",
+    ),
+    "year_not_found": (422, "The dates have no year, and the statement does not show one."),
+    "scan_unreadable": (
+        422,
+        "This scan has no readable text. Try a sharper scan or the bank's original PDF.",
+    ),
+    "scan_too_long": (422, "This scan has too many pages. Split it and import each part."),
+    "ocr_unavailable": (503, "Reading scans needs Tesseract, which is not installed."),
+    "time_limit": (422, "This file took too long to read. Try importing fewer pages."),
     "import_not_found": (404, "The import was not found."),
     "storage_failed": (409, "The stored document is not available."),
     "password_required": (422, "This PDF is password-protected. Enter its password to continue."),
@@ -41,18 +67,20 @@ def _response(result) -> ImportResponse:
 
 
 @router.post("/imports", response_model=ImportResponse, status_code=201)
-async def import_document(
+def import_document(
     file: Annotated[UploadFile, File()],
     service: Annotated[IngestionService, Depends(get_ingestion_service)],
     refresh: Annotated[LocalWorkspaceRefresh, Depends(get_local_workspace_refresh)],
     password: Annotated[str | None, Form()] = None,
+    currency: Annotated[str | None, Form()] = None,
 ) -> ImportResponse:
     try:
         result = service.import_document(
-            document=await file.read(),
+            document=file.file.read(),
             filename=file.filename or "",
             declared_mime_type=file.content_type or "",
             **({"password": password} if password else {}),
+            **({"currency": currency} if currency else {}),
         )
     except ImportRepositoryError as error:
         status_code, message = _IMPORT_ERRORS.get(
@@ -87,11 +115,13 @@ def reprocess_import(
     service: Annotated[IngestionService, Depends(get_ingestion_service)],
     refresh: Annotated[LocalWorkspaceRefresh, Depends(get_local_workspace_refresh)],
     password: Annotated[str | None, Form()] = None,
+    currency: Annotated[str | None, Form()] = None,
 ) -> ImportResponse:
     try:
         result = service.reprocess_document(
             document_id,
             **({"password": password} if password else {}),
+            **({"currency": currency} if currency else {}),
         )
     except ImportRepositoryError as error:
         status_code, message = _IMPORT_ERRORS.get(

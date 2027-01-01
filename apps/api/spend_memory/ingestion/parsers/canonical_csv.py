@@ -26,7 +26,9 @@ class CanonicalCsvParser:
     capabilities = ParserCapabilities(True, False, False, True, True)
 
     def can_parse(self, document: bytes, filename: str) -> float:
-        return 0.9 if filename.lower().endswith(".csv") else 0.0
+        header = ",".join(_COLUMNS).encode()
+        is_own_format = document.removeprefix(b"\xef\xbb\xbf").startswith(header)
+        return 0.9 if filename.lower().endswith(".csv") and is_own_format else 0.0
 
     def parse(self, document: bytes) -> list[ParsedRawTransaction]:
         try:

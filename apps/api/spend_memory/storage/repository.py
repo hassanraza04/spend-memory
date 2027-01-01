@@ -19,6 +19,7 @@ import duckdb
 import fitz
 
 from spend_memory.ingestion.base import ParsedRawTransaction
+from spend_memory.ingestion.delimited import decode_text
 from spend_memory.ingestion.resource_limits import (
     ResourceLimits,
     apply_resource_limits,
@@ -55,10 +56,11 @@ class ImportLimits:
     max_pdf_objects: int = 50_000
     max_pdf_page_width_points: float = 14_400
     max_pdf_page_height_points: float = 14_400
-    pdf_preflight_timeout_seconds: float = 2.0
-    parser_timeout_seconds: float = 20.0
+    pdf_preflight_timeout_seconds: float = 5.0
+    # Long enough to read a scanned statement of several dozen pages.
+    parser_timeout_seconds: float = 180.0
     max_parsed_transactions: int = 10_000
-    parser_cpu_limit_seconds: int = 25
+    parser_cpu_limit_seconds: int = 180
     parser_address_space_bytes: int = 1_500 * 1024 * 1024
     parser_max_open_files: int = 64
 
@@ -355,8 +357,8 @@ class ImportRepository:
         document: bytes,
         filename: str,
         declared_mime_type: str,
-        parser_id: str,
-        parser_version: str,
+        parser_id: str | None,
+        parser_version: str | None,
         code: str,
     ) -> None:
         """Record a safe error returned by the isolated parser worker."""
@@ -639,6 +641,7 @@ class ImportRepository:
                                 description_text,
                                 amount_text,
                                 normalized_amount_text,
+                                normalized_date_text,
                                 currency_text,
                                 source_page,
                                 source_row,
@@ -649,7 +652,7 @@ class ImportRepository:
                                 raw_balance_text,
                                 extraction_confidence
                             )
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                             """,
                             [
                                 uuid4(),
@@ -659,6 +662,7 @@ class ImportRepository:
                                 transaction.description_text,
                                 transaction.amount_text,
                                 transaction.normalized_amount_text,
+                                transaction.normalized_date_text,
                                 transaction.currency_text,
                                 transaction.source_page,
                                 transaction.source_row,
@@ -742,8 +746,8 @@ class ImportRepository:
         document_sha256: str,
         filename: str,
         declared_mime_type: str,
-        parser_id: str,
-        parser_version: str,
+        parser_id: str | None,
+        parser_version: str | None,
         code: str,
     ) -> None:
         with (
@@ -824,13 +828,7 @@ def _extension_for(mime_type: str) -> str:
 
 
 def _is_text_document(document: bytes) -> bool:
-    try:
-        text = document.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return False
-    return not any(
-        ord(character) < 32 and character not in "\t\r\n" for character in text
-    )
+    return decode_text(document) is not None
 
 
 def _file_has_sha256(path: Path, expected_sha256: str) -> bool:

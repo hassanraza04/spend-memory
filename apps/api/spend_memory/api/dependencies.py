@@ -10,12 +10,11 @@ from fastapi import Depends, Request
 from spend_memory.enrichment.models import SearchQuery
 from spend_memory.enrichment.normalization import normalize_descriptor
 from spend_memory.enrichment.repository import EnrichmentRepository
+from spend_memory.ingestion.parsers.bank_csv import BankCsvParser
 from spend_memory.ingestion.parsers.canonical_csv import CanonicalCsvParser
+from spend_memory.ingestion.parsers.statement_pdf import StatementTablePdfParser
 from spend_memory.ingestion.parsers.synthetic_pdf_a import SyntheticAedTabularPdfParser
 from spend_memory.ingestion.parsers.synthetic_pdf_b import SyntheticPkrCompactPdfParser
-from spend_memory.ingestion.parsers.ubl_account_statement import (
-    UblAccountStatementParser,
-)
 from spend_memory.ingestion.registry import ParserRegistry
 from spend_memory.ingestion.service import IngestionService
 from spend_memory.local_refresh import LocalWorkspaceRefresh
@@ -99,7 +98,8 @@ def get_ingestion_service(
                 CanonicalCsvParser(),
                 SyntheticAedTabularPdfParser(),
                 SyntheticPkrCompactPdfParser(),
-                UblAccountStatementParser(),
+                StatementTablePdfParser(),
+                BankCsvParser(),
             ]
         ),
     )

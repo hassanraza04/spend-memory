@@ -1,0 +1,75 @@
+"""Statements go in through the public service and come out stored or explained."""
+
+from dataclasses import replace
+from pathlib import Path
+
+import duckdb
+import pytest
+from spend_memory.api.dependencies import LocalSettings, get_ingestion_service
+from spend_memory.ingestion.service import IngestionService
+from spend_memory.storage.repository import ImportRepositoryError
+
+from evaluations.statement_layouts import DEVELOPMENT_LAYOUTS, draw_statement, scan
+
+CSV = b"Date,Description,Amount\n2026-01-05,COFFEE,-4.50\n2026-01-06,PAY,10.00\n"
+
+
+@pytest.fixture
+def service(tmp_path: Path) -> IngestionService:
+    settings = LocalSettings(tmp_path / "test.duckdb", tmp_path / "data", tmp_path)
+    return get_ingestion_service(settings)
+
+
+def _query(service: IngestionService, sql: str) -> list[tuple]:
+    with duckdb.connect(str(service.repository.database_path), read_only=True) as connection:
+        return connection.execute(sql).fetchall()
+
+
+def test_imports_a_scanned_statement(service: IngestionService) -> None:
+    layout = replace(DEVELOPMENT_LAYOUTS[0], count=18)
+
+    result = service.import_document(
+        document=scan(draw_statement(layout)),
+        filename="scan.pdf",
+        declared_mime_type="application/pdf",
+    )
+
+    assert (result.parser_id, result.transaction_count) == ("statement-table-pdf", 18)
+    assert _query(
+        service,
+        "SELECT count(*) FROM raw_transactions WHERE normalized_date_text LIKE '202_-__-__'",
+    ) == [(18,)]
+
+
+@pytest.mark.parametrize("mime_type", ["text/csv", "application/vnd.ms-excel", "text/plain"])
+def test_asks_for_a_currency_then_imports_with_it(
+    service: IngestionService, mime_type: str
+) -> None:
+    upload = {"document": CSV, "filename": "export.csv", "declared_mime_type": mime_type}
+
+    with pytest.raises(ImportRepositoryError, match="currency_not_found"):
+        service.import_document(**upload)
+    result = service.import_document(**upload, currency="GBP")
+
+    assert result.transaction_count == 2
+    assert _query(service, "SELECT DISTINCT currency_text FROM raw_transactions") == [("GBP",)]
+
+
+def test_refuses_an_unknown_currency(service: IngestionService) -> None:
+    with pytest.raises(ImportRepositoryError, match="unknown_currency"):
+        service.import_document(
+            document=CSV, filename="export.csv", declared_mime_type="text/csv", currency="ZZZ"
+        )
+
+
+def test_records_the_reason_a_file_was_refused(service: IngestionService) -> None:
+    with pytest.raises(ImportRepositoryError, match="no_transaction_table"):
+        service.import_document(
+            document=b"name,colour\napple,red\n",
+            filename="fruit.csv",
+            declared_mime_type="text/csv",
+        )
+
+    assert _query(service, "SELECT parser_id, error_type FROM import_errors") == [
+        ("bank-csv", "no_transaction_table")
+    ]
