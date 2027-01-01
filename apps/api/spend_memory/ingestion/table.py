@@ -624,6 +624,7 @@ def _read_named(lines: Sequence[Line], header: _Header, page: Page) -> list[Tabl
         left_edge,
         height,
     )
+    bands = _without_numbered_names(bands, numeric, tokenized)
     best: tuple[tuple[int, float], list[TableRow], _Placement] | None = None
     for cost, placement in _placements(bands, numeric):
         rows = _assemble(
@@ -685,6 +686,29 @@ def _number_bands(
         else:
             bands.append((x0, x1))
     return bands
+
+
+def _without_numbered_names(
+    bands: list[tuple[float, float]], numeric: Sequence[Column], lines: Sequence[Sequence[_Token]]
+) -> list[tuple[float, float]]:
+    """Drop whole numbers such as "STATION 114" that share a wide heading with the amounts."""
+    amounts = {
+        band
+        for band in bands
+        for tokens in lines
+        for token in tokens
+        if token.x0 < band[1] and token.x1 > band[0] and _CENTS.search(token.text)
+    }
+    return [
+        band
+        for band in bands
+        if band in amounts
+        or not any(
+            all(column.x0 < x1 and column.x1 > x0 for x0, x1 in (band, other))
+            for column in numeric
+            for other in amounts
+        )
+    ]
 
 
 _Placement = tuple[tuple[float, float, str], ...]
@@ -813,6 +837,7 @@ def _place(
         for token in tokens:
             if role := _unread_amount_role(token, header, placement):
                 cells[role] = [token.text]
+                has_second_amount |= token.kind == "money"
                 break
     confidence = min((token.confidence for token in used), default=1.0)
     return _ReadLine(
@@ -838,8 +863,8 @@ _AMOUNTS = (columns.DEBIT, columns.CREDIT, columns.AMOUNT)
 
 
 def _unread_amount_role(token: _Token, header: _Header, placement: _Placement) -> str | None:
-    """The amount column holding text that has digits but is not clearly a number."""
-    if token.kind != "text" or not re.search(r"\d", token.text):
+    """The amount column over text with digits that was not placed in any column."""
+    if token.kind == "date" or not re.search(r"\d", token.text):
         return None
     if _text_role(token, header) != columns.DESCRIPTION:
         return None

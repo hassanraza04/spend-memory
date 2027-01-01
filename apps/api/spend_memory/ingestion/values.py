@@ -471,7 +471,14 @@ def find_currency(
         for country in pattern.findall(around)
         if (currency := _IBAN_CURRENCY.get(country))
     }
-    codes = set(re.findall(rf"\b({_ISO_CODES})\b", around)) - {"TRY", "RON"}
+    # A scanned border or smudge can read as "aed", but rarely in capitals.
+    printed = text if scanned else around
+    codes = {
+        code
+        for line in printed.splitlines()
+        if line.upper() in others
+        for code in re.findall(rf"\b({_ISO_CODES})\b", line)
+    } - {"TRY", "RON"}
     if re.search(r"\(DHS?\.?\)", around):
         codes.add("AED")
     hints = {currency for pattern, currency in _COUNTRY_HINTS if re.search(pattern, around)}

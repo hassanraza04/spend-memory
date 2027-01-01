@@ -1,7 +1,7 @@
 from collections import Counter
 
 from evaluations.statement_coverage import Score, _count_lost, score, summarise
-from evaluations.statement_layouts import DEVELOPMENT_LAYOUTS
+from evaluations.statement_layouts import DEVELOPMENT_LAYOUTS, layout_of_kind
 
 
 def test_a_text_statement_scores_every_row() -> None:
@@ -37,3 +37,8 @@ def test_an_extra_row_does_not_hide_a_lost_one() -> None:
     assert _count_lost(missing, Counter([misread])) == 1
     assert _count_lost(missing, Counter([misread, (None, "-900", "AED")])) == 1
     assert _count_lost(missing, Counter([misread, (None, "700", "AED")])) == 0
+
+
+def test_numbers_in_descriptions_under_one_wide_heading_are_not_amounts() -> None:
+    # The two headings touch, so "SHELL STATION 114" stands under the amount heading.
+    assert score(layout_of_kind(20289, "credit card"), "text PDF").is_complete

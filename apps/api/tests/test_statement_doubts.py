@@ -572,3 +572,8 @@ def test_a_balance_of_money_owed_does_not_turn_charges_into_income(heading: str,
     assert [(row[2], row[3]) for row in _read(document)] == [
         ("-4500", held), ("-2500", held), ("10000", held),
     ]  # fmt: skip
+
+
+def test_a_smudge_in_a_scan_names_no_currency() -> None:
+    assert find_currency("Account statement\noe Ie aed Bea eet", scanned=True) is None
+    assert find_currency("Account statement\nTotals AED", scanned=True) == "AED"
