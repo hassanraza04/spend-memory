@@ -152,7 +152,7 @@ def test_a_repeated_line_without_contact_wording_is_not_a_transaction() -> None:
                 number,
                 _NAMES,
                 *(f"{day:02}/0{number}/2026|SHOP|10.00||{1000 - 10 * day}.00" for day in range(1, 6)),
-                f"|Form CASA||4471|{number}",
+                f"|Form 12B||4471|{number}",
             )
             for number in (1, 2, 3)
         ]
