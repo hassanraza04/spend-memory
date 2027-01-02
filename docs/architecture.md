@@ -22,15 +22,15 @@ flowchart TD
 
 `IngestionService.import_document` is the only production entry point for statement bytes. It validates the file before parser selection. Parser selection and extraction run in spawned workers with time, file-descriptor, transaction-count, and platform-appropriate memory limits. The repository receives typed source-faithful rows only after that boundary succeeds.
 
-An exact retry is idempotent through the document SHA-256 and parser identity. A parser version change is intentionally a new import run. Imports, raw rows, and source locations are immutable.
+An exact retry is idempotent through the document SHA-256 and parser identity. A parser version change is intentionally a new import run. Corrections and review decisions are copied to the rows of the new run that have the same page, printed text, date, and amount. Imports, raw rows, and source locations are immutable.
 
 ## Trusted-data boundary
 
 dbt derives canonical amounts, directions, reconciliation controls, and analytics marts. Product totals, search, lenses, comparisons, and charts read `analytics.mart_transactions`, never an unreconciled raw import.
 
-Each printed balance is compared with the previous one plus every amount in between, so rows without their own balance are covered by the next one. A row that no later balance covers is held. The amount in the first row cannot be checked, because statements rarely give the importer an opening balance; that row is trusted when the rest of the statement agrees.
+Each printed balance is compared with the previous one plus every amount in between, so rows without their own balance are covered by the next one. A row that no later balance covers is held. The amount in the first row cannot be checked, because statements rarely give the importer an opening balance; that row is trusted when the next printed balance follows from it.
 
-One failed balance check holds every row of that statement. Held rows are listed in `analytics.mart_unverified_transactions` with a reason and stay out of every total. Accepting a row moves it into the trusted mart. Rows without a readable date, description, currency, or amount cannot be accepted, only dismissed. Every decision stays listed under Needs review, where it can be moved back.
+Each row is judged on its own evidence. A failed balance check holds that row, and any row without a printed balance that it leaves uncovered. Rows whose own balances follow from each other still count. Held rows are listed in `analytics.mart_unverified_transactions` with a reason and stay out of every total. Accepting a row moves it into the trusted mart. Rows without a readable date, description, currency, or amount cannot be accepted, only dismissed. Every decision stays listed under Needs review, where it can be moved back.
 
 The models are views, so imports and decisions appear without a dbt run. dbt runs when the analytics sources change or the workspace is new, normally in the background at startup.
 

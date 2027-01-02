@@ -23,6 +23,8 @@ _OCR_ERRORS = {
     OcrErrorCode.NOT_INSTALLED: ParserErrorCode.OCR_UNAVAILABLE,
     OcrErrorCode.ENGINE: ParserErrorCode.OCR_FAILED,
 }
+# Raise this when the same file would be read differently, so that it can be read again.
+_VERSION = "1.1"
 _MIN_TEXT_WORDS = 12
 _MIN_READABLE_SHARE = 0.85
 
@@ -37,7 +39,7 @@ class StatementTablePdfParser:
 
     @property
     def version(self) -> str:
-        return f"1.0+{self.currency}" if self.currency else "1.0"
+        return f"{_VERSION}+{self.currency}" if self.currency else _VERSION
 
     def with_currency(self, currency: str) -> StatementTablePdfParser:
         return replace(self, currency=currency)
