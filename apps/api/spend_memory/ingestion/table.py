@@ -133,6 +133,13 @@ _FOOTER = re.compile(
 # A number OCR could not finish. Its row must not borrow the next row's amount.
 _GARBLED_NUMBER = re.compile(r"\d[^\w\s]+\d{2}\W*(?:\s|\Z)")
 _CENTS = re.compile(r"[.,]\d{2,3}\b")
+# How a bank tells customers to reach it, in print that can end in a phone or page number.
+_CONTACT = re.compile(
+    r"\bwww\.|https?://|\S@\S+\.\w|\bpage\W*\d+(?:\s*(?:of|/)\s*\d+)?\W*\Z|"
+    r"\b(?:call (?:us|at|on)|help ?line|hot ?line|uan|whats ?app|toll[- ]free|"
+    r"visit (?:us|your|our|any)|customer (?:care|services?|support))\b",
+    re.IGNORECASE,
+)
 _BULLETS = "|[]{}_~`‘’“”\"'"
 
 
@@ -268,7 +275,10 @@ def _fingerprint(line: Line) -> tuple[str, int]:
 
 
 def _repeated_lines(pages: Sequence[Page]) -> set[tuple[str, int]]:
-    """Page furniture: the same wording at the same height, outside the rows."""
+    """Page furniture: the same wording at the same height, outside the rows.
+
+    Where amounts print cents, a line whose numbers have none can be furniture too.
+    """
     if len(pages) < 2:
         return set()
     counts: Counter[tuple[str, int]] = Counter()
@@ -277,11 +287,17 @@ def _repeated_lines(pages: Sequence[Page]) -> set[tuple[str, int]]:
         kinds = [{token.kind for token in _tokens(line.words)} for line in lines]
         dated = [index for index, kind in enumerate(kinds) if {"date", "money"} <= kind]
         first, last = (dated[0], dated[-1]) if dated else (len(lines), -1)
+        prints_cents = any(_CENTS.search(lines[index].text) for index in dated)
         counts.update(
             {
                 _fingerprint(line)
                 for index, line in enumerate(lines)
-                if not first <= index <= last and not kinds[index] & {"date", "money"}
+                if not first <= index <= last
+                and "date" not in kinds[index]
+                and (
+                    "money" not in kinds[index]
+                    or prints_cents and not _CENTS.search(line.text)
+                )
             }
         )
     return {key for key, count in counts.items() if count >= max(2, len(pages) / 2)}
@@ -973,10 +989,32 @@ def _text_role(token: _Token, header: _Header) -> str:
 # Rows
 
 
+def _amount_text(line: _ReadLine) -> str:
+    return " ".join(line.cells[role] for role in _AMOUNTS if role in line.cells)
+
+
+def _is_notice(line: _ReadLine, *, prints_cents: bool, scanned: bool) -> bool:
+    """A line of contact details, whose phone or page number sits under an amount."""
+    if not prints_cents or _CENTS.search(_amount_text(line)):
+        return False
+    # A scan can lose the date and decimal point of a real row, so ask for more there.
+    return len(_CONTACT.findall(line.text)) >= (2 if scanned else 1)
+
+
+def _is_summary(line: _ReadLine) -> bool:
+    """Totals of both sides. A transaction only ever fills one."""
+    return re.match(r"\W*(?:grand |sub[ -]?)?totals?\b", line.text, re.IGNORECASE) is not None and all(
+        re.search(r"[1-9]", line.cells.get(role, "")) for role in (columns.DEBIT, columns.CREDIT)
+    )
+
+
 def _assemble(lines: Sequence[_ReadLine], page: Page, height: float) -> list[TableRow]:
     """Join wrapped lines to the row they belong to."""
     anchors: list[tuple[int, TableRow]] = []
     borrowed: list[TableRow] = []
+    prints_cents = any(
+        columns.DATE in line.cells and _CENTS.search(_amount_text(line)) for line in lines
+    )
     for index, line in enumerate(lines):
         cells = line.cells
         description = cells.get(columns.DESCRIPTION, "")
@@ -985,7 +1023,7 @@ def _assemble(lines: Sequence[_ReadLine], page: Page, height: float) -> list[Tab
         )
         if columns.DATE in cells or is_balance_label(description) and (has_amount or columns.BALANCE in cells):
             anchors.append((index, _row(line, page.number)))
-        elif _FOOTER.match(line.text):
+        elif _FOOTER.match(line.text) or _is_summary(line) or has_amount and _is_notice(line, prints_cents=prints_cents, scanned=page.scanned):
             continue
         elif has_amount and anchors:
             previous = anchors[-1][1]
