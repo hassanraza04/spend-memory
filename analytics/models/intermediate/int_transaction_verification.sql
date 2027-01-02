@@ -4,6 +4,9 @@
 -- before it proves the amounts between them, whatever went wrong elsewhere in the
 -- statement. The first printed balance has nothing before it, so its row is trusted
 -- when the next printed balance follows from it.
+--
+-- A statement that prints no balance has nothing to check its rows against. They
+-- count, marked as unchecked, unless the reading itself was doubtful.
 with checks as (
   select *,
     first_value(
@@ -26,6 +29,11 @@ with checks as (
     checks.carried_balance_minor + transactions.net_amount_minor as expected_balance_minor,
     checks.current_balance_minor as printed_balance_minor,
     review.decision,
+    coalesce(
+      bool_or(regexp_matches(transactions.raw_balance_text, '[0-9]')) over (
+        partition by transactions.import_run_id
+      ), false
+    ) as statement_prints_balance,
     case
       when not transactions.is_valid then rejections.rejection_reason
       when checks.balance_check_status = 'fail' then 'balance_mismatch'
@@ -57,11 +65,13 @@ with checks as (
     on transactions.raw_transaction_id = review.raw_transaction_id
 )
 select
-  * exclude (decision),
+  * exclude (decision, statement_prints_balance),
   case
     when decision = 'dismissed' then 'dismissed'
     when verification_reason is null then 'verified'
     when decision = 'accepted' and can_accept then 'accepted'
+    when verification_reason in ('no_running_balance', 'single_transaction')
+      and not statement_prints_balance then 'unchecked'
     else 'unverified'
   end as verification_status
 from evidence

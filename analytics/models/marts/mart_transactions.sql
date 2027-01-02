@@ -40,4 +40,4 @@ left join {{ source('spend_memory', 'transaction_merchant_annotations') }} as an
   and annotation.resolution_status = 'confirmed'
 left join {{ source('spend_memory', 'transaction_category_overrides') }} as override
   on transactions.raw_transaction_id = override.raw_transaction_id
-where verification.verification_status in ('verified', 'accepted')
+where verification.verification_status in ('verified', 'accepted', 'unchecked')

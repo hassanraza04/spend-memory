@@ -32,7 +32,7 @@ function reviewMessage({ decision, transactionIds }: LastReview): string {
   const count = entries(transactionIds.length);
   if (decision === "accepted") return `${count} accepted and added to your totals.`;
   if (decision === "dismissed") return `${count} dismissed. ${transactionIds.length === 1 ? "It stays" : "They stay"} out of your totals.`;
-  return `${count} moved back to review. Entries that a printed balance confirms count in your totals.`;
+  return `${count} moved back. Doubtful entries wait for review, and the rest count in your totals.`;
 }
 
 export function VerificationNotice({ count, loadFailed = false, href, onOpen }: Readonly<{ count: number; loadFailed?: boolean; href: string; onOpen: () => void }>) {

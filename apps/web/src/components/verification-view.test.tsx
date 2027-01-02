@@ -127,7 +127,7 @@ describe("VerificationView", () => {
 
     expect(await screen.findByText("Dismissed. It stays out of your totals.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Move COFFEE back to review" }));
-    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("1 entry moved back to review. Entries that a printed balance confirms count in your totals."));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("1 entry moved back. Doubtful entries wait for review, and the rest count in your totals."));
     fireEvent.click(screen.getByRole("button", { name: "Move 1 entry from january.pdf back to review" }));
     await waitFor(() => expect(reviews).toEqual([{ decision: "pending", transaction_ids: ["tx-1"] }, { decision: "pending", import_run_id: "run-1" }]));
   });

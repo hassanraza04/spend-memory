@@ -21,7 +21,7 @@ It is a portfolio project, not a production financial service. Statements are pa
 | --- | --- |
 | ![Activity list](docs/images/activity.png) | ![Source evidence for one transaction](docs/images/source-evidence.png) |
 
-This made-up statement has no running balance, so its entries wait for a decision:
+This made-up statement prints some wrong balances, so the entries that do not add up wait for a decision:
 
 ![Entries held for review, with one already accepted](docs/images/needs-review.png)
 
@@ -45,7 +45,7 @@ Files can be up to 20 MB, and scans up to 40 pages. A statement that cannot be r
 
 Know these limits before relying on a total:
 
-- Without a running balance, every entry waits for review and counts in no total until you accept it. This includes most credit card statements and Spend Memory CSV files. You can accept a whole statement at once.
+- Without a running balance, entries count in your totals but cannot be checked, so they are marked **Unchecked**. This includes most credit card statements and Spend Memory CSV files.
 - Scans can lose rows. Without a balance column, a lost row or a misread digit can go unnoticed.
 - The amount in the oldest row is not checked unless the statement prints an earlier balance.
 - An entry whose printed balance does not add up waits for review. The rest of the statement still counts.

@@ -6,7 +6,7 @@ from threading import Event, Thread
 
 import duckdb
 import pytest
-from app.main import create_app
+from app.main import create_app, prepare_workspace
 from fastapi.testclient import TestClient
 from spend_memory.api.dependencies import get_ingestion_service
 from spend_memory.local_refresh import LocalWorkspaceRefresh
@@ -44,7 +44,7 @@ def test_analytics_are_built_once_then_follow_new_rows(tmp_path: Path, monkeypat
     assert len(builds) == 1
     with duckdb.connect(str(tmp_path / "spend-memory.duckdb"), read_only=True) as connection:
         assert connection.execute(
-            "SELECT count(*) FROM analytics.mart_unverified_transactions"
+            "SELECT count(*) FROM analytics.mart_transactions"
         ).fetchone() == (2,)
 
 
@@ -133,3 +133,19 @@ def test_parallel_reads_right_after_an_import_all_succeed(tmp_path: Path) -> Non
         responses = list(pool.map(lambda path: client.get(f"/api/v1/{path}"), paths))
 
     assert [response.status_code for response in responses] == [200] * len(paths)
+
+
+def test_startup_refreshes_activity_only_after_the_models_change(
+    tmp_path: Path, monkeypatch
+) -> None:
+    built = iter((True, False))
+    refreshed: list[Path] = []
+    monkeypatch.setattr(LocalWorkspaceRefresh, "prepare", lambda self: next(built))
+    monkeypatch.setattr(
+        LocalWorkspaceRefresh, "refresh", lambda self: refreshed.append(self.database_path)
+    )
+
+    prepare_workspace(tmp_path / "spend-memory.duckdb")
+    prepare_workspace(tmp_path / "spend-memory.duckdb")
+
+    assert len(refreshed) == 1

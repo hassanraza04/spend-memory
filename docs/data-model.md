@@ -25,7 +25,7 @@ The original document and raw row are never changed to fit a model or user corre
 
 ## Trusted analytics
 
-dbt reads the active raw import runs and creates `analytics.mart_transactions`. This is the only relation that totals and analysis read. It contains canonical date, currency, non-negative integer `amount_minor`, debit or credit direction, source identity, and whether the row was verified by its statement or accepted by the user.
+dbt reads the active raw import runs and creates `analytics.mart_transactions`. This is the only relation that totals and analysis read. It contains canonical date, currency, non-negative integer `amount_minor`, debit or credit direction, source identity, and whether the row was verified by its statement, accepted by the user, or unchecked because its statement prints no balance.
 
 `analytics.mart_unverified_transactions` holds the remaining rows with the reason each one could not be verified. `transaction_reviews` stores the accept or dismiss decision for a raw transaction. A decision never changes the raw row.
 

@@ -53,9 +53,11 @@ test("keeps the comparison fields apart", async ({ page, freshRecord }) => {
 test("keeps long review entries inside the page with room for the focus ring", async ({ page, freshRecord }) => {
   await freshRecord();
   const statement = [
-    "transaction_id,posted_date,account_id,currency,amount_minor,description,transaction_type",
-    "SYN-00001,2026-01-05,DAILY-001,AED,-4250,ONLINE PAYMENT TO NORTHERN ELECTRIC COMPANY CONSUMER NUMBER 0400012345678,debit",
-    "SYN-00002,2026-01-06,DAILY-001,AED,-1800,CITY BUS,debit",
+    "Account Number,Date,Description,Debit,Credit,Balance,Currency",
+    "DAILY-001,2026-01-03,SALARY,,5000.00,5000.00,AED",
+    "DAILY-001,2026-01-04,RENT,1000.00,,4000.00,AED",
+    "DAILY-001,2026-01-05,ONLINE PAYMENT TO NORTHERN ELECTRIC COMPANY CONSUMER NUMBER 0400012345678,42.50,,3900.00,AED",
+    "DAILY-001,2026-01-06,CITY BUS,18.00,,3800.00,AED",
   ].join("\n");
   await page.getByLabel("Choose a CSV or PDF").setInputFiles({ name: "Premier_Current_Account_Statement_2026-06.csv", mimeType: "text/csv", buffer: Buffer.from(`${statement}\n`) });
   await page.getByRole("button", { name: "Import selected statement" }).click();
