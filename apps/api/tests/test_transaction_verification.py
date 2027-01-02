@@ -127,6 +127,10 @@ _STATEMENTS = {
         _row(index, *row, confidence=0.5 if index == 2 else 0.9)
         for index, row in enumerate(_OLDEST_FIRST, start=1)
     ],
+    "doubtful-without-balances": [
+        _row(1, "2026-01-01", -2500, None),
+        _row(2, "2026-01-02", -100, None, confidence=0.5),
+    ],
     "covered-gap": _statement(
         [
             ("2026-01-01", 1000, "10.00"),
@@ -256,8 +260,6 @@ def test_statements_with_consistent_balances_are_trusted(outcomes, name: str) ->
 @pytest.mark.parametrize(
     ("name", "reasons"),
     [
-        ("single", ["single_transaction"]),
-        ("no-balances", ["no_running_balance"] * 2),
         ("no-balance-agrees", ["statement_balance_mismatch", *["balance_mismatch"] * 3]),
         ("two-rows-only-reversed", ["statement_balance_mismatch", "balance_mismatch"]),
     ],
@@ -266,6 +268,25 @@ def test_unproven_rows_wait_for_review_with_a_reason(outcomes, name: str, reason
     assert outcomes["rows"][name] == [("unverified", reason, True) for reason in reasons]
     assert outcomes["queue"][name] == len(reasons)
     assert name not in outcomes["trusted"]
+
+
+@pytest.mark.parametrize(
+    ("name", "reason"), [("single", "single_transaction"), ("no-balances", "no_running_balance")]
+)
+def test_rows_with_no_balance_to_compare_count_as_unchecked(
+    outcomes, name: str, reason: str
+) -> None:
+    expected = len(_STATEMENTS[name])
+    assert outcomes["rows"][name] == [("unchecked", reason, True)] * expected
+    assert outcomes["trusted"][name] == expected
+    assert name not in outcomes["queue"]
+
+
+def test_a_doubtful_row_waits_when_there_is_no_balance(outcomes) -> None:
+    assert outcomes["rows"]["doubtful-without-balances"] == [
+        ("unchecked", "no_running_balance", True),
+        ("unverified", "uncertain_reading", True),
+    ]
 
 
 def test_only_the_doubtful_row_waits_when_the_balances_agree(outcomes) -> None:

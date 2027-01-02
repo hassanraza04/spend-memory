@@ -45,7 +45,7 @@ models:
         tests:
           - accepted_values:
               arguments:
-                values: [verified, accepted, dismissed, unverified]
+                values: [verified, accepted, unchecked, dismissed, unverified]
       - name: verification_reason
         tests:
           - not_null:

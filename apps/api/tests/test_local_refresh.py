@@ -44,7 +44,7 @@ def test_analytics_are_built_once_then_follow_new_rows(tmp_path: Path, monkeypat
     assert len(builds) == 1
     with duckdb.connect(str(tmp_path / "spend-memory.duckdb"), read_only=True) as connection:
         assert connection.execute(
-            "SELECT count(*) FROM analytics.mart_unverified_transactions"
+            "SELECT count(*) FROM analytics.mart_transactions"
         ).fetchone() == (2,)
 
 

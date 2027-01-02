@@ -4,6 +4,9 @@
 -- before it proves the amounts between them, whatever went wrong elsewhere in the
 -- statement. The first printed balance has nothing before it, so its row is trusted
 -- when the next printed balance follows from it.
+--
+-- A statement with no balances to compare has nothing to contradict it. Its rows
+-- count, marked as unchecked, unless the reading itself was doubtful.
 with checks as (
   select *,
     first_value(
@@ -62,6 +65,7 @@ select
     when decision = 'dismissed' then 'dismissed'
     when verification_reason is null then 'verified'
     when decision = 'accepted' and can_accept then 'accepted'
+    when verification_reason in ('no_running_balance', 'single_transaction') then 'unchecked'
     else 'unverified'
   end as verification_status
 from evidence

@@ -26,7 +26,8 @@ test("imports the scanned synthetic PDF through the OCR-capable local path", asy
   const response = await imported;
   expect(response.ok()).toBe(true);
   expect((await response.json()).transaction_count).toBeGreaterThan(0);
-  await expect(page.getByText(/unverified and not in your totals/)).toBeVisible();
+  await page.goto("/?view=all-activity");
+  await expect(page.getByText("Unchecked", { exact: true }).first()).toBeVisible();
 });
 
 const march = [

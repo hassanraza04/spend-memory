@@ -49,7 +49,7 @@ export type Transaction = {
   category: string | null;
   counterparty: string | null;
   state: string;
-  verification?: "verified" | "accepted";
+  verification?: "verified" | "accepted" | "unchecked";
   source: {
     document: string;
     ordinal: number;

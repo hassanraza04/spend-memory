@@ -169,8 +169,8 @@ def test_stored_imports_are_reported_when_every_row_is_dismissed(tmp_path: Path)
     client = TestClient(create_app(database_path, tmp_path / "data"))
     assert client.get("/api/v1/unverified-statements").json()["has_imports"] is False
 
-    _store(database_path, "single")
-    run_id = _statements(client)["single.pdf"]["import_run_id"]
+    _store(database_path, "unreadable")
+    run_id = _statements(client)["unreadable.pdf"]["import_run_id"]
     _review(client, "dismissed", import_run_id=run_id)
 
     listed = client.get("/api/v1/unverified-statements").json()

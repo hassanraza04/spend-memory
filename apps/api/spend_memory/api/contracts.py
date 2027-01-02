@@ -158,7 +158,7 @@ class TransactionResponse(BaseModel):
     category: str | None
     counterparty: str | None
     state: str
-    verification: Literal["verified", "accepted"]
+    verification: Literal["verified", "accepted", "unchecked"]
     source: SourceEvidenceResponse
 
 
