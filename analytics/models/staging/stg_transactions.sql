@@ -36,7 +36,6 @@ select * exclude (parsed_amount, printed_account),
     printed_account,
     'Unidentified account ' || left(document_id::varchar, 8)
   ) as account_identity,
-  printed_account is not null as has_account_identity,
   case when is_valid then {{ amount_minor("parsed_amount") }} end as amount_minor,
   case when is_valid then {{ direction("parsed_amount") }} end as direction,
   case when is_valid then parsed_amount end as net_amount_minor

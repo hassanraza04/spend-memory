@@ -447,7 +447,6 @@ VerificationReason = Literal[
     "statement_balance_mismatch",
     "statement_total_mismatch",
     "uncertain_reading",
-    "missing_account",
     "missing_balance",
     "single_transaction",
     "no_running_balance",

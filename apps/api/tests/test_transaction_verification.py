@@ -97,6 +97,32 @@ _STATEMENTS = {
             ("2026-01-04", -500, "960.00"),
         ]
     ),
+    "false-rows": _statement(  # page footers read as entries
+        [
+            ("2026-01-01", 1000, "10.00"),
+            ("2026-01-02", -100, "9.00"),
+            ("2026-01-02", 178678600, "1"),
+            ("2026-01-03", -100, "8.00"),
+            ("2026-01-04", -100, "7.00"),
+            ("2026-01-04", 178678600, "2"),
+        ]
+    ),
+    "no-balance-agrees": _statement(
+        [
+            ("2026-01-01", 100000, "1,000.00"),
+            ("2026-01-02", -2500, "900.00"),
+            ("2026-01-03", -9999, "965.00"),
+            ("2026-01-04", -500, "100.00"),
+        ]
+    ),
+    "mismatch-at-the-start": _statement(
+        [
+            ("2026-01-01", 1000, "70.00"),
+            ("2026-01-02", -100, "9.00"),
+            ("2026-01-03", -100, "8.00"),
+            ("2026-01-04", -100, "7.00"),
+        ]
+    ),
     "doubtful": [
         _row(index, *row, confidence=0.5 if index == 2 else 0.9)
         for index, row in enumerate(_OLDEST_FIRST, start=1)
@@ -217,6 +243,7 @@ def outcomes(tmp_path_factory: pytest.TempPathFactory) -> dict[str, list[tuple]]
         "covered-gap",
         "covered-gap-newest-first",
         "two-rows-newest-first",
+        "missing-account",
     ],
 )
 def test_statements_with_consistent_balances_are_trusted(outcomes, name: str) -> None:
@@ -229,28 +256,9 @@ def test_statements_with_consistent_balances_are_trusted(outcomes, name: str) ->
 @pytest.mark.parametrize(
     ("name", "reasons"),
     [
-        ("missing-account", ["missing_account"] * 3),
         ("single", ["single_transaction"]),
         ("no-balances", ["no_running_balance"] * 2),
-        (
-            "mismatch",
-            [
-                "statement_balance_mismatch",
-                "statement_balance_mismatch",
-                "balance_mismatch",
-                "statement_balance_mismatch",
-            ],
-        ),
-        (
-            "contradicted-gap",
-            [
-                "statement_balance_mismatch",
-                "statement_balance_mismatch",
-                "statement_balance_mismatch",
-                "balance_mismatch",
-                "statement_balance_mismatch",
-            ],
-        ),
+        ("no-balance-agrees", ["statement_balance_mismatch", *["balance_mismatch"] * 3]),
         ("two-rows-only-reversed", ["statement_balance_mismatch", "balance_mismatch"]),
     ],
 )
@@ -271,11 +279,18 @@ def test_only_the_doubtful_row_waits_when_the_balances_agree(outcomes) -> None:
 @pytest.mark.parametrize(
     ("name", "reasons"),
     [
+        ("mismatch", [None, None, "balance_mismatch", None]),
+        ("contradicted-gap", [None, None, "missing_balance", "balance_mismatch", None]),
+        (
+            "false-rows",
+            [None, None, "balance_mismatch", "balance_mismatch", None, "balance_mismatch"],
+        ),
+        ("mismatch-at-the-start", ["statement_balance_mismatch", "balance_mismatch", None, None]),
         ("open-gaps", ["missing_balance", "missing_balance", None, "missing_balance"]),
         ("unreadable-in-gap", [None, None, "invalid_amount", "missing_balance", None]),
     ],
 )
-def test_only_rows_without_a_checked_balance_are_held(outcomes, name: str, reasons: list) -> None:
+def test_only_rows_that_no_balance_proves_are_held(outcomes, name: str, reasons: list) -> None:
     assert [reason for _, reason, _ in outcomes["rows"][name]] == reasons
 
 
