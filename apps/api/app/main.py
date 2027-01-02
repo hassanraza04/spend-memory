@@ -53,7 +53,9 @@ def _is_trusted_host(header: str, trusted_hosts: set[str]) -> bool:
 
 def prepare_workspace(database_path: Path) -> None:
     try:
-        LocalWorkspaceRefresh(database_path).prepare()
+        workspace = LocalWorkspaceRefresh(database_path)
+        if workspace.prepare():
+            workspace.refresh()  # New rules can change which entries count.
     except Exception:  # noqa: BLE001 - the next import retries and reports failure
         logging.getLogger(__name__).warning("The local workspace could not be prepared.")
 

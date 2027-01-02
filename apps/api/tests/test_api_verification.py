@@ -219,3 +219,14 @@ def test_a_dismissed_row_stays_out_even_when_its_balance_agrees(client: TestClie
 
     assert _review(client, "pending", transaction_ids=[row_id]).status_code == 200
     assert client.get("/api/v1/transactions").json()["total"] == 3
+
+
+def test_entries_without_a_balance_are_labelled_as_unchecked(client: TestClient) -> None:
+    _store(client.app.state.settings.database_path, "no-balances")
+
+    page = client.get("/api/v1/transactions").json()
+
+    assert sorted(item["verification"] for item in page["items"]) == [
+        "unchecked", "unchecked", "verified", "verified", "verified",
+    ]  # fmt: skip
+    assert "no-balances.pdf" not in _statements(client)

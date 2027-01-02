@@ -8,7 +8,8 @@
 - **Raw transaction**: One extracted statement row. Its date, description, `amount_text`, currency text, and source location retain what the document expressed.
 - **Normalized amount text**: An optional corrected OCR token stored in `normalized_amount_text`. It never replaces the source-faithful `amount_text`.
 - **Canonical transaction**: A validated transaction used by the application. Its `amount_minor` is a non-negative integer and its `direction` states whether it is a debit or credit.
-- **Verified transaction**: A canonical transaction whose statement passed every balance check. It counts in totals.
+- **Verified transaction**: A canonical transaction confirmed by the printed balances around it. It counts in totals.
+- **Unchecked transaction**: A canonical transaction from a statement that prints no balance. It counts in totals with a label.
 - **Unverified transaction**: A raw transaction that could not be confirmed. It is listed with a reason and stays out of totals until a person accepts it.
 - **Source amount**: The signed amount representation used by an input statement. It remains part of the raw transaction and is not the canonical money representation.
 - **Account identity**: A stable local identifier that keeps transactions from different statement accounts distinct. It is not an online banking connection.

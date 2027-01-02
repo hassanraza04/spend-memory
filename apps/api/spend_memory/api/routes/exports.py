@@ -17,6 +17,7 @@ _COLUMNS = (
     "transaction_id", "transaction_date", "account", "description", "currency",
     "amount_minor", "direction", "merchant", "category", "counterparty", "state",
     "source_document", "source_ordinal", "source_page", "source_row", "source_text",
+    "verification",
 )
 
 
@@ -45,7 +46,7 @@ def export_transactions(
                 transaction.amount_minor, transaction.direction, row.merchant_name,
                 row.category.category_label, row.counterparty_label, row.state,
                 row.source_document, row.source_ordinal, row.source_page, row.source_row,
-                row.source_text,
+                row.source_text, row.verification,
             )
         )
     return Response(

@@ -40,20 +40,21 @@ class LocalWorkspaceRefresh:
         except Exception:  # noqa: BLE001
             raise LocalRefreshError from None
 
-    def prepare(self) -> None:
+    def prepare(self) -> bool:
         """Create the analytics views, unless this version already exists.
 
         The models are views over the stored rows, so new imports show up in
-        them without another dbt run.
+        them without another dbt run. Returns whether the views were created.
         """
         with workspace_job(self.database_path):
             apply_migrations(self.database_path)
             fingerprint = self._analytics_fingerprint()
             if self._built_fingerprint() == fingerprint:
-                return
+                return False
             with exclusive_database(self.database_path):
                 self._build_analytics()
             self._record_fingerprint(fingerprint)
+            return True
 
     def _analytics_fingerprint(self) -> str:
         analytics = self.project_root / "analytics"
