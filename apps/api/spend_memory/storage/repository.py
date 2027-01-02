@@ -79,6 +79,27 @@ class ImportLimits:
         )
 
 
+# Each table of corrections to a row, with the columns to copy and their values.
+_CORRECTIONS = {
+    "transaction_reviews": {
+        "decision": "correction.decision",
+        "decided_at": "correction.decided_at",
+    },
+    "transaction_category_overrides": {
+        "category_id": "correction.category_id",
+        "confirmed_at": "correction.confirmed_at",
+    },
+    "transaction_counterparty_assignments": {
+        "transaction_counterparty_assignment_id": "uuid()",
+        "counterparty_id": "correction.counterparty_id",
+        "confirmed_at": "correction.confirmed_at",
+    },
+    "transaction_insight_states": {
+        "state": "correction.state",
+        "reason": "correction.reason",
+        "updated_at": "correction.updated_at",
+    },
+}
 _RAW_FIELDS = (
     "date_text",
     "description_text",
@@ -647,6 +668,10 @@ class ImportRepository:
                     else:
                         document_id = existing_document[0]
 
+                    previous_run = connection.execute(
+                        "SELECT run_id FROM import_runs WHERE document_id = ? AND is_active",
+                        [document_id],
+                    ).fetchone()
                     connection.execute(
                         """
                         INSERT INTO import_runs (
@@ -687,6 +712,8 @@ class ImportRepository:
                             for source_ordinal, transaction in enumerate(transactions, start=1)
                         ],
                     )
+                    if previous_run is not None:
+                        _keep_corrections(connection, previous_run[0], run_id)
 
                     if not _file_has_sha256(final_path, document_sha256):
                         remove_final_file_on_failure = existing_document is None
@@ -831,6 +858,46 @@ class ImportRepository:
 
         if error_code is not None:
             raise ImportRepositoryError(error_code)
+
+
+def _keep_corrections(
+    connection: duckdb.DuckDBPyConnection, previous_run_id: UUID, run_id: UUID
+) -> None:
+    """Copy what a person decided about a row to the same row of a newer reading.
+
+    A row is the same when its page, printed text, date, amount and currency are. Repeated rows
+    are matched in the order they are printed.
+    """
+    for table, columns in _CORRECTIONS.items():
+        connection.execute(
+            f"""
+            INSERT INTO {table} (raw_transaction_id, {", ".join(columns)})
+            WITH numbered AS (
+                SELECT raw_transaction_id, import_run_id, source_page, source_text, currency_text,
+                    coalesce(normalized_date_text, date_text) AS posted,
+                    coalesce(normalized_amount_text, amount_text) AS amount,
+                    row_number() OVER (
+                        PARTITION BY import_run_id, source_page, source_text, currency_text,
+                            posted, amount
+                        ORDER BY source_ordinal
+                    ) AS occurrence
+                FROM raw_transactions
+                WHERE import_run_id IN (?, ?)
+            )
+            SELECT reread.raw_transaction_id, {", ".join(columns.values())}
+            FROM {table} AS correction
+            JOIN numbered AS earlier USING (raw_transaction_id)
+            JOIN numbered AS reread
+                ON reread.source_page IS NOT DISTINCT FROM earlier.source_page
+                AND reread.source_text IS NOT DISTINCT FROM earlier.source_text
+                AND reread.currency_text IS NOT DISTINCT FROM earlier.currency_text
+                AND reread.posted = earlier.posted
+                AND reread.amount = earlier.amount
+                AND reread.occurrence = earlier.occurrence
+            WHERE earlier.import_run_id = ? AND reread.import_run_id = ?
+            """,
+            [previous_run_id, run_id, previous_run_id, run_id],
+        )
 
 
 def holds_only_demo_data(database_path: Path) -> bool:

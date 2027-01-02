@@ -15,7 +15,7 @@ const reasonText: Record<HeldReason, string> = {
   unsupported_currency: "The currency could not be read.",
   invalid_amount: "The amount could not be read.",
   balance_mismatch: "The amount does not match the printed balance.",
-  statement_balance_mismatch: "Another entry in this statement does not match its printed balance.",
+  statement_balance_mismatch: "The next printed balance does not follow from this entry.",
   statement_total_mismatch: "The entries do not add up to the expected statement total.",
   uncertain_reading: "Part of this entry was hard to read. Check it against the statement.",
   missing_account: "No account number was found on the statement.",
@@ -32,7 +32,7 @@ function reviewMessage({ decision, transactionIds }: LastReview): string {
   const count = entries(transactionIds.length);
   if (decision === "accepted") return `${count} accepted and added to your totals.`;
   if (decision === "dismissed") return `${count} dismissed. ${transactionIds.length === 1 ? "It stays" : "They stay"} out of your totals.`;
-  return `${count} moved back to review.`;
+  return `${count} moved back to review. Entries that a printed balance confirms count in your totals.`;
 }
 
 export function VerificationNotice({ count, loadFailed = false, href, onOpen }: Readonly<{ count: number; loadFailed?: boolean; href: string; onOpen: () => void }>) {

@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from shutil import copy2
 
+import duckdb
 import pytest
 from app.main import create_app
 from fastapi.testclient import TestClient
@@ -30,7 +31,7 @@ def _store(database_path: Path, *names: str) -> None:
 @pytest.fixture(scope="module")
 def prepared_workspace(tmp_path_factory: pytest.TempPathFactory) -> Path:
     database_path = tmp_path_factory.mktemp("prepared") / "spend-memory.duckdb"
-    _store(database_path, "verified", "mismatch", "unreadable")
+    _store(database_path, "verified", "no-balance-agrees", "unreadable")
     LocalWorkspaceRefresh(database_path).refresh()
     return database_path
 
@@ -60,26 +61,26 @@ def _review(client: TestClient, decision: str, **selection: object):
 def test_held_statements_are_summarized_with_their_reasons(client: TestClient) -> None:
     statements = _statements(client)
 
-    assert set(statements) == {"mismatch.pdf", "unreadable.pdf"}
-    mismatch = statements["mismatch.pdf"]
-    assert mismatch["transaction_count"] == mismatch["acceptable_count"] == 4
-    assert mismatch["reasons"] == [
-        {"reason": "statement_balance_mismatch", "transaction_count": 3},
-        {"reason": "balance_mismatch", "transaction_count": 1},
+    assert set(statements) == {"no-balance-agrees.pdf", "unreadable.pdf"}
+    held = statements["no-balance-agrees.pdf"]
+    assert held["transaction_count"] == held["acceptable_count"] == 4
+    assert held["reasons"] == [
+        {"reason": "balance_mismatch", "transaction_count": 3},
+        {"reason": "statement_balance_mismatch", "transaction_count": 1},
     ]
     assert statements["unreadable.pdf"]["acceptable_count"] == 0
 
 
-def test_the_failing_row_comes_first_with_both_balances(client: TestClient) -> None:
-    run_id = _statements(client)["mismatch.pdf"]["import_run_id"]
+def test_a_failing_row_shows_both_balances(client: TestClient) -> None:
+    run_id = _statements(client)["no-balance-agrees.pdf"]["import_run_id"]
 
-    first = _rows(client, run_id)[0]
+    row = _rows(client, run_id)[2]
 
-    assert first["reason"] == "balance_mismatch"
-    assert first["description"] == "ENTRY 3"
-    assert first["can_accept"] is True
-    assert (first["amount_minor"], first["direction"]) == (9999, "debit")
-    assert (first["expected_balance_minor"], first["printed_balance_minor"]) == (87501, 96500)
+    assert row["reason"] == "balance_mismatch"
+    assert row["description"] == "ENTRY 3"
+    assert row["can_accept"] is True
+    assert (row["amount_minor"], row["direction"]) == (9999, "debit")
+    assert (row["expected_balance_minor"], row["printed_balance_minor"]) == (80001, 96500)
 
 
 def test_unreadable_rows_keep_their_printed_text(client: TestClient) -> None:
@@ -94,7 +95,7 @@ def test_unreadable_rows_keep_their_printed_text(client: TestClient) -> None:
 
 def test_held_rows_join_trusted_totals_only_after_acceptance(client: TestClient) -> None:
     assert client.get("/api/v1/transactions").json()["total"] == 3
-    run_id = _statements(client)["mismatch.pdf"]["import_run_id"]
+    run_id = _statements(client)["no-balance-agrees.pdf"]["import_run_id"]
     row = _rows(client, run_id)[0]
 
     accepted = _review(client, "accepted", transaction_ids=[row["transaction_id"]])
@@ -106,13 +107,13 @@ def test_held_rows_join_trusted_totals_only_after_acceptance(client: TestClient)
     assert {item["transaction_id"]: item["verification"] for item in page["items"]}[
         row["transaction_id"]
     ] == "accepted"
-    assert _statements(client)["mismatch.pdf"]["transaction_count"] == 3
+    assert _statements(client)["no-balance-agrees.pdf"]["transaction_count"] == 3
     lens = client.get("/api/v1/lens").json()["lens"]
     assert lens[0]["transaction_count"] == 4
 
 
 def test_a_whole_statement_can_be_accepted_and_undone(client: TestClient) -> None:
-    run_id = _statements(client)["mismatch.pdf"]["import_run_id"]
+    run_id = _statements(client)["no-balance-agrees.pdf"]["import_run_id"]
 
     accepted = _review(client, "accepted", import_run_id=run_id).json()["transaction_ids"]
     assert len(accepted) == 4
@@ -120,7 +121,7 @@ def test_a_whole_statement_can_be_accepted_and_undone(client: TestClient) -> Non
 
     assert _review(client, "pending", transaction_ids=accepted).status_code == 200
     assert client.get("/api/v1/transactions").json()["total"] == 3
-    assert _statements(client)["mismatch.pdf"]["transaction_count"] == 4
+    assert _statements(client)["no-balance-agrees.pdf"]["transaction_count"] == 4
 
 
 def test_dismissed_rows_leave_the_queue_without_being_trusted(client: TestClient) -> None:
@@ -133,7 +134,7 @@ def test_dismissed_rows_leave_the_queue_without_being_trusted(client: TestClient
 
 
 def test_decided_rows_stay_listed_and_can_move_back_to_review(client: TestClient) -> None:
-    run_id = _statements(client)["mismatch.pdf"]["import_run_id"]
+    run_id = _statements(client)["no-balance-agrees.pdf"]["import_run_id"]
     row_ids = [row["transaction_id"] for row in _rows(client, run_id)]
     _review(client, "accepted", transaction_ids=row_ids[:1])
     _review(client, "dismissed", import_run_id=run_id)
@@ -142,7 +143,7 @@ def test_decided_rows_stay_listed_and_can_move_back_to_review(client: TestClient
     assert listed["reviewed"] == [
         {
             "import_run_id": run_id,
-            "document": "mismatch.pdf",
+            "document": "no-balance-agrees.pdf",
             "accepted_count": 1,
             "dismissed_count": 3,
         }
@@ -158,7 +159,7 @@ def test_decided_rows_stay_listed_and_can_move_back_to_review(client: TestClient
 
     assert set(moved) == set(row_ids)
     assert client.get("/api/v1/unverified-statements").json()["reviewed"] == []
-    assert _statements(client)["mismatch.pdf"]["transaction_count"] == 4
+    assert _statements(client)["no-balance-agrees.pdf"]["transaction_count"] == 4
     assert client.get("/api/v1/transactions").json()["total"] == 3
 
 
@@ -203,3 +204,18 @@ def test_verified_rows_cannot_be_reviewed(client: TestClient) -> None:
 )
 def test_a_review_names_rows_or_one_statement(client: TestClient, selection: dict) -> None:
     assert _review(client, "accepted", **selection).status_code == 422
+
+
+def test_a_dismissed_row_stays_out_even_when_its_balance_agrees(client: TestClient) -> None:
+    """Rows dismissed while a whole statement was held must not come back by themselves."""
+    row_id = client.get("/api/v1/transactions").json()["items"][0]["transaction_id"]
+    database_path = client.app.state.settings.database_path
+    with duckdb.connect(str(database_path)) as connection:
+        connection.execute("INSERT INTO transaction_reviews VALUES (?, 'dismissed', now())", [row_id])
+
+    assert client.get("/api/v1/transactions").json()["total"] == 2
+    reviewed = client.get("/api/v1/unverified-statements").json()["reviewed"]
+    assert [(item["document"], item["dismissed_count"]) for item in reviewed] == [("verified.pdf", 1)]
+
+    assert _review(client, "pending", transaction_ids=[row_id]).status_code == 200
+    assert client.get("/api/v1/transactions").json()["total"] == 3

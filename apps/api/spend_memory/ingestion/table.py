@@ -133,6 +133,13 @@ _FOOTER = re.compile(
 # A number OCR could not finish. Its row must not borrow the next row's amount.
 _GARBLED_NUMBER = re.compile(r"\d[^\w\s]+\d{2}\W*(?:\s|\Z)")
 _CENTS = re.compile(r"[.,]\d{2,3}\b")
+# How a bank tells customers to reach it, in print that can end in a phone or page number.
+_CONTACT = re.compile(
+    r"\bwww\.|https?://|\S@\S+\.\w|\bpage\W*\d+(?:\s*(?:of|/)\s*\d+)?\W*\Z|"
+    r"\b(?:call (?:us|at|on)|help ?line|hot ?line|uan|whats ?app|toll[- ]free|"
+    r"visit (?:us|your|our|any)|customer (?:care|support))\b",
+    re.IGNORECASE,
+)
 _BULLETS = "|[]{}_~`‘’“”\"'"
 
 
@@ -268,23 +275,65 @@ def _fingerprint(line: Line) -> tuple[str, int]:
 
 
 def _repeated_lines(pages: Sequence[Page]) -> set[tuple[str, int]]:
-    """Page furniture: the same wording at the same height, outside the rows."""
+    """Page furniture: the same wording at the same height, outside the rows.
+
+    Where every number in the rows prints cents, a line further below whose numbers
+    have none can be furniture too.
+    """
     if len(pages) < 2:
         return set()
     counts: Counter[tuple[str, int]] = Counter()
     for page in pages:
         lines = group_lines(page.words)
-        kinds = [{token.kind for token in _tokens(line.words)} for line in lines]
+        tokens = [_tokens(line.words) for line in lines]
+        kinds = [{token.kind for token in found} for found in tokens]
         dated = [index for index, kind in enumerate(kinds) if {"date", "money"} <= kind]
         first, last = (dated[0], dated[-1]) if dated else (len(lines), -1)
+        margin = _bottom_margin(lines, tokens, page.decimals)
         counts.update(
             {
                 _fingerprint(line)
                 for index, line in enumerate(lines)
-                if not first <= index <= last and not kinds[index] & {"date", "money"}
+                if not first <= index <= last
+                and "date" not in kinds[index]
+                and (
+                    "money" not in kinds[index]
+                    or index >= margin and not _CENTS.search(line.text)
+                )
             }
         )
     return {key for key, count in counts.items() if count >= max(2, len(pages) / 2)}
+
+
+def _prints_cents(text: str, decimals: int) -> bool:
+    """Unlike "1,500", where the mark only groups thousands."""
+    mark = "[.,]" if decimals == 2 else "[.]"
+    return decimals > 0 and re.search(rf"{mark}\d{{{decimals}}}(?!\d)", text) is not None
+
+
+def _bottom_margin(
+    lines: Sequence[Line], tokens: Sequence[Sequence[_Token]], decimals: int
+) -> int:
+    """The first line that is set apart below rows whose numbers all print cents."""
+    dated = [
+        index for index, found in enumerate(tokens) if any(token.kind == "date" for token in found)
+    ]
+    numbers = [
+        [token.text for token in tokens[index] if token.kind == "money"] for index in dated
+    ]
+    if not dated or not numbers[-1] or not all(
+        _prints_cents(text, decimals) for texts in numbers for text in texts
+    ):
+        return len(lines)
+    height = _text_height([word for line in lines for word in line.words])
+    return next(
+        (
+            index
+            for index in range(dated[-1] + 1, len(lines))
+            if lines[index].middle - lines[index - 1].middle > 2.5 * height
+        ),
+        len(lines),
+    )
 
 
 # Headers
@@ -973,10 +1022,37 @@ def _text_role(token: _Token, header: _Header) -> str:
 # Rows
 
 
+def _amount_text(line: _ReadLine) -> str:
+    return " ".join(line.cells[role] for role in _AMOUNTS if role in line.cells)
+
+
+def _is_notice(line: _ReadLine, *, prints_cents: bool, scanned: bool) -> bool:
+    """A line of contact details, whose phone or page number sits under an amount."""
+    if not prints_cents or _CENTS.search(line.text):
+        return False
+    # A scan can lose the date and decimal point of a real row, so ask for more there.
+    return len(_CONTACT.findall(line.text)) >= (2 if scanned else 1)
+
+
+def _is_summary(line: _ReadLine) -> bool:
+    """Totals of both sides, with no balance. A transaction only ever fills one side."""
+    if columns.BALANCE in line.cells:
+        return False
+    return re.match(r"\W*(?:grand |sub[ -]?)?totals?\b", line.text, re.IGNORECASE) is not None and all(
+        re.search(r"[1-9]", line.cells.get(role, "")) for role in (columns.DEBIT, columns.CREDIT)
+    )
+
+
 def _assemble(lines: Sequence[_ReadLine], page: Page, height: float) -> list[TableRow]:
     """Join wrapped lines to the row they belong to."""
     anchors: list[tuple[int, TableRow]] = []
     borrowed: list[TableRow] = []
+    dated_amounts = [
+        text for line in lines if columns.DATE in line.cells and (text := _amount_text(line))
+    ]
+    prints_cents = bool(dated_amounts) and all(
+        _prints_cents(text, page.decimals) for text in dated_amounts
+    )
     for index, line in enumerate(lines):
         cells = line.cells
         description = cells.get(columns.DESCRIPTION, "")
@@ -985,7 +1061,13 @@ def _assemble(lines: Sequence[_ReadLine], page: Page, height: float) -> list[Tab
         )
         if columns.DATE in cells or is_balance_label(description) and (has_amount or columns.BALANCE in cells):
             anchors.append((index, _row(line, page.number)))
-        elif _FOOTER.match(line.text):
+        elif (
+            _FOOTER.match(line.text)
+            or _is_summary(line)
+            or has_amount
+            and (not anchors or anchors[-1][1].debit_or_credit())
+            and _is_notice(line, prints_cents=prints_cents, scanned=page.scanned)
+        ):
             continue
         elif has_amount and anchors:
             previous = anchors[-1][1]

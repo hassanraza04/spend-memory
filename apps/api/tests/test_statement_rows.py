@@ -1,6 +1,7 @@
 """Rules for rows that OCR read badly."""
 
 import numpy as np
+import pytest
 from spend_memory.ingestion.page_image import separate_uneven_cells
 from spend_memory.ingestion.statement import TableRow, build_transactions
 from spend_memory.ingestion.table import Page, Word, read_tables
@@ -113,3 +114,129 @@ def test_wrapped_cells_are_moved_below_the_cell_beside_them() -> None:
     assert [strip.top for strip in strips] == [0, 98, 98, 142]
     assert (strips[1].pixels[:, 200:] == 255).all()
     assert (strips[2].pixels[:, :100] == 255).all()
+
+
+_NAMES = "Date|Description|Debit|Credit|Balance"
+_CONTACT = (
+    "|For details visit your branch or call at|(021)||Page {0}",
+    "|www.bank.example help@bank.example WhatsApp||1786786|{0}",
+)
+
+
+@pytest.mark.parametrize("scanned", [False, True])
+@pytest.mark.parametrize("pages", [1, 3])
+def test_contact_details_below_the_table_are_not_transactions(pages: int, scanned: bool) -> None:
+    rows = read_tables(
+        [
+            _page(
+                number,
+                _NAMES,
+                *(f"{day:02}/0{number}/2026|SHOP|10.00||{1000 - 10 * day}.00" for day in range(1, 6)),
+                "", "",
+                *(line.format(number) for line in _CONTACT),
+                scanned=scanned,
+            )
+            for number in range(1, pages + 1)
+        ]
+    ).rows
+
+    assert [(row.page, row.description, row.debit) for row in rows] == [
+        (number, "SHOP", "10.00") for number in range(1, pages + 1) for _ in range(5)
+    ]
+
+
+def test_a_repeated_line_without_contact_wording_is_not_a_transaction() -> None:
+    rows = read_tables(
+        [
+            _page(
+                number,
+                _NAMES,
+                *(f"{day:02}/0{number}/2026|SHOP|10.00||{1000 - 10 * day}.00" for day in range(1, 6)),
+                "", "",
+                f"|Form 12B|4471||{number}",
+            )
+            for number in (1, 2, 3)
+        ]
+    ).rows
+
+    assert {row.description for row in rows} == {"SHOP"}
+
+
+def test_totals_of_both_sides_are_not_transactions() -> None:
+    rows = read_tables(
+        [
+            _page(
+                1,
+                _NAMES,
+                "01/01/2026|SHOP|10.00|0.00|990.00",
+                "02/01/2026|SALARY|0.00|50.00|1,040.00",
+                "|Total # of Transactions|1|1",
+                "|Total Volume|10.00|50.00",
+            )
+        ]
+    ).rows
+
+    assert [row.description for row in rows] == ["SHOP", "SALARY"]
+
+
+def test_entries_that_only_look_like_notices_are_kept() -> None:
+    rows = read_tables(
+        [
+            _page(
+                1,
+                _NAMES,
+                "01/01/2026|SHOP|10.00|0.00|990.00",
+                "|WWW.SHOP.EXAMPLE|20.00|0.00|970.00",
+                "|TOTAL PARCO FUEL|30.00|0.00|940.00",
+                "02/01/2026|WHATSAPP CALL CREDIT|5|0.00|935.00",
+            )
+        ]
+    ).rows
+
+    assert [row.debit for row in rows] == ["10.00", "20.00", "30.00", "5"]
+
+
+@pytest.mark.parametrize(
+    ("lines", "amounts"),
+    [
+        pytest.param(
+            ("01/01/2026|SHOP|1,500||98,500", "|WWW.SHOP.EXAMPLE|500||98,000"),
+            ["1,500", "500"],
+            id="whole numbers",
+        ),
+        pytest.param(
+            ("01/01/2026|SHOP|10.00||990.00", "02/01/2026|ONLINE", "|WWW.SHOP.EXAMPLE|500||"),
+            ["10.00", "500"],
+            id="amount below its date",
+        ),
+        pytest.param(
+            ("01/01/2026|SHOP|10.00||990.00", "|HELPLINE CHARGE|5||985.00"),
+            ["10.00", "5"],
+            id="printed balance",
+        ),
+        pytest.param(
+            ("01/01/2026|TRANSFER|1,500||", "|TRANSFER FEE|25||"),
+            ["1,500", "25"],
+            id="the same fee on every page",
+        ),
+        pytest.param(
+            ("01/01/2026|SHOP|10.00||990.00", "|TOTAL PARCO|30.00|30.00|960.00"),
+            ["10.00", "30.00"],
+            id="a shop called total",
+        ),
+    ],
+)
+def test_an_entry_that_resembles_a_footer_is_never_dropped(
+    lines: tuple[str, ...], amounts: list[str]
+) -> None:
+    rows = read_tables([_page(number, _NAMES, *lines) for number in (1, 2)]).rows
+
+    assert [row.debit for row in rows] == amounts * 2
+
+
+def test_a_reference_wrapped_below_the_last_entry_stays_in_its_description() -> None:
+    rows = read_tables(
+        [_page(number, _NAMES, "01/01/2026|SHOP|10.00||990.00", "|CARD 4471") for number in (1, 2)]
+    ).rows
+
+    assert [row.description for row in rows] == ["SHOP CARD 4471"] * 2

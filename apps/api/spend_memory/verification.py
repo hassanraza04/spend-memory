@@ -114,7 +114,7 @@ class VerificationRepository:
     def list_transactions(
         self, import_run_id: UUID | None, limit: int, offset: int
     ) -> tuple[list[HeldTransaction], int]:
-        """List held rows, starting with the ones that explain the hold."""
+        """List held rows in the order they are printed."""
         rows = self._read(
             """
             SELECT raw_transaction_id, import_run_id, original_filename, source_ordinal,
@@ -125,8 +125,7 @@ class VerificationRepository:
                 count(*) OVER ()
             FROM analytics.mart_unverified_transactions
             WHERE ?::UUID IS NULL OR import_run_id = ?
-            ORDER BY original_filename, import_run_id,
-                verification_reason = 'statement_balance_mismatch', source_ordinal
+            ORDER BY original_filename, import_run_id, source_ordinal
             LIMIT ? OFFSET ?
             """,
             [import_run_id, import_run_id, limit, offset],
@@ -215,7 +214,7 @@ class VerificationRepository:
                     """
                     SELECT count(*) FROM analytics.int_transaction_verification
                     WHERE raw_transaction_id IN (SELECT unnest(?::VARCHAR[])::UUID)
-                        AND verification_reason IS NOT NULL
+                        AND (verification_reason IS NOT NULL OR verification_status = 'dismissed')
                         AND (can_accept OR ? <> 'accepted')
                     """,
                     [[str(transaction_id) for transaction_id in selected], decision],
