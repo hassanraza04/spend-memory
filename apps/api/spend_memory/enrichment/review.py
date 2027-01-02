@@ -12,6 +12,8 @@ from spend_memory.enrichment.models import (
     UnusualSpendCandidate,
 )
 
+_UNIDENTIFIED = "Unidentified account "  # see stg_transactions.sql
+
 
 def find_duplicate_candidates(
     transactions: list[TrustedTransaction],
@@ -87,13 +89,21 @@ def _is_duplicate_pair(
     matches_by_transaction_id: dict[UUID, MerchantMatch],
 ) -> bool:
     return (
-        first.account_identity is not None
-        and first.account_identity == second.account_identity
+        _may_share_account(first.account_identity, second.account_identity)
         and first.currency == second.currency
         and first.direction == second.direction
         and abs((first.transaction_date - second.transaction_date).days) <= 1
         and abs(first.amount_minor) == abs(second.amount_minor)
         and _duplicate_identity(first, second, matches_by_transaction_id) is not None
+    )
+
+
+def _may_share_account(first: str | None, second: str | None) -> bool:
+    """Statements without an account number each get a placeholder, so compare those too."""
+    if first is None or second is None:
+        return False
+    return first == second or (
+        first.startswith(_UNIDENTIFIED) and second.startswith(_UNIDENTIFIED)
     )
 
 

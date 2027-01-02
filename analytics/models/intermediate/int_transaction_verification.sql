@@ -37,9 +37,10 @@ with checks as (
         and checks.next_balance_status = 'pass' then null
       when checks.balance_position = 1 and checks.current_balance_minor is not null
         and checks.next_balance_status = 'fail' then 'statement_balance_mismatch'
+      when reconciliation.expected_net_amount_minor is not null
+        and not reconciliation.has_failed_balance_check then null
       when reconciliation.has_failed_balance_check or reconciliation.has_verified_balance_check
         then 'missing_balance'
-      when reconciliation.expected_net_amount_minor is not null then null
       when reconciliation.transaction_count = 1 then 'single_transaction'
       else 'no_running_balance'
     end as verification_reason
@@ -58,9 +59,9 @@ with checks as (
 select
   * exclude (decision),
   case
+    when decision = 'dismissed' then 'dismissed'
     when verification_reason is null then 'verified'
     when decision = 'accepted' and can_accept then 'accepted'
-    when decision = 'dismissed' then 'dismissed'
     else 'unverified'
   end as verification_status
 from evidence

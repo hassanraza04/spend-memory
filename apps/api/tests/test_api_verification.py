@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from shutil import copy2
 
+import duckdb
 import pytest
 from app.main import create_app
 from fastapi.testclient import TestClient
@@ -203,3 +204,18 @@ def test_verified_rows_cannot_be_reviewed(client: TestClient) -> None:
 )
 def test_a_review_names_rows_or_one_statement(client: TestClient, selection: dict) -> None:
     assert _review(client, "accepted", **selection).status_code == 422
+
+
+def test_a_dismissed_row_stays_out_even_when_its_balance_agrees(client: TestClient) -> None:
+    """Rows dismissed while a whole statement was held must not come back by themselves."""
+    row_id = client.get("/api/v1/transactions").json()["items"][0]["transaction_id"]
+    database_path = client.app.state.settings.database_path
+    with duckdb.connect(str(database_path)) as connection:
+        connection.execute("INSERT INTO transaction_reviews VALUES (?, 'dismissed', now())", [row_id])
+
+    assert client.get("/api/v1/transactions").json()["total"] == 2
+    reviewed = client.get("/api/v1/unverified-statements").json()["reviewed"]
+    assert [(item["document"], item["dismissed_count"]) for item in reviewed] == [("verified.pdf", 1)]
+
+    assert _review(client, "pending", transaction_ids=[row_id]).status_code == 200
+    assert client.get("/api/v1/transactions").json()["total"] == 3

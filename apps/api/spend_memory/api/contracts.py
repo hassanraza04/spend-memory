@@ -445,6 +445,7 @@ VerificationReason = Literal[
     "invalid_amount",
     "balance_mismatch",
     "statement_balance_mismatch",
+    "missing_account",  # from views built before version 1.1 of the PDF reader
     "statement_total_mismatch",
     "uncertain_reading",
     "missing_balance",

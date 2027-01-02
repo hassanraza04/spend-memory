@@ -214,7 +214,7 @@ class VerificationRepository:
                     """
                     SELECT count(*) FROM analytics.int_transaction_verification
                     WHERE raw_transaction_id IN (SELECT unnest(?::VARCHAR[])::UUID)
-                        AND verification_reason IS NOT NULL
+                        AND (verification_reason IS NOT NULL OR verification_status = 'dismissed')
                         AND (can_accept OR ? <> 'accepted')
                     """,
                     [[str(transaction_id) for transaction_id in selected], decision],

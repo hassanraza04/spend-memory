@@ -152,6 +152,7 @@ def test_a_repeated_line_without_contact_wording_is_not_a_transaction() -> None:
                 number,
                 _NAMES,
                 *(f"{day:02}/0{number}/2026|SHOP|10.00||{1000 - 10 * day}.00" for day in range(1, 6)),
+                "", "",
                 f"|Form 12B||4471|{number}",
             )
             for number in (1, 2, 3)
@@ -193,3 +194,49 @@ def test_entries_that_only_look_like_notices_are_kept() -> None:
     ).rows
 
     assert [row.debit for row in rows] == ["10.00", "20.00", "30.00", "5"]
+
+
+@pytest.mark.parametrize(
+    ("lines", "amounts"),
+    [
+        pytest.param(
+            ("01/01/2026|SHOP|1,500||98,500", "|WWW.SHOP.EXAMPLE|500||98,000"),
+            ["1,500", "500"],
+            id="whole numbers",
+        ),
+        pytest.param(
+            ("01/01/2026|SHOP|10.00||990.00", "02/01/2026|ONLINE", "|WWW.SHOP.EXAMPLE|500||"),
+            ["10.00", "500"],
+            id="amount below its date",
+        ),
+        pytest.param(
+            ("01/01/2026|SHOP|10.00||990.00", "|HELPLINE CHARGE|5||985.00"),
+            ["10.00", "5"],
+            id="printed balance",
+        ),
+        pytest.param(
+            ("01/01/2026|TRANSFER|1,500||", "|TRANSFER FEE|25||"),
+            ["1,500", "25"],
+            id="the same fee on every page",
+        ),
+        pytest.param(
+            ("01/01/2026|SHOP|10.00||990.00", "|TOTAL PARCO|30.00|30.00|960.00"),
+            ["10.00", "30.00"],
+            id="a shop called total",
+        ),
+    ],
+)
+def test_an_entry_that_resembles_a_footer_is_never_dropped(
+    lines: tuple[str, ...], amounts: list[str]
+) -> None:
+    rows = read_tables([_page(number, _NAMES, *lines) for number in (1, 2)]).rows
+
+    assert [row.debit for row in rows] == amounts * 2
+
+
+def test_a_reference_wrapped_below_the_last_entry_stays_in_its_description() -> None:
+    rows = read_tables(
+        [_page(number, _NAMES, "01/01/2026|SHOP|10.00||990.00", "|CARD 4471") for number in (1, 2)]
+    ).rows
+
+    assert [row.description for row in rows] == ["SHOP CARD 4471"] * 2

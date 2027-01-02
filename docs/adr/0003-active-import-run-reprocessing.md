@@ -48,7 +48,8 @@ requires a new parser version.
 
 Corrections and review decisions belong to a row, so the same transaction copies
 them to the identical rows of the new run. A row that is now read differently
-needs a new decision.
+needs a new decision. Returning to an earlier run shows the decisions made on that
+run.
 
 The repository owns the one-active-run invariant and updates it atomically with
 the new raw rows. Callers do not infer the active run from version text or

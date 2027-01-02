@@ -109,6 +109,19 @@ def test_missing_account_identity_does_not_create_duplicate_candidates() -> None
     assert find_duplicate_candidates(rows, matches_by_transaction_id={}) == []
 
 
+def test_statements_without_an_account_number_are_compared_with_each_other() -> None:
+    rows = [
+        _transaction("2026-03-12", 12500, "METRO MART", account_identity=account, raw_id=UUID(int=index))
+        for index, account in enumerate(
+            ("Unidentified account aaaaaaaa", "Unidentified account bbbbbbbb", "ACCOUNT-1"), start=1
+        )
+    ]
+
+    candidates = find_duplicate_candidates(rows, matches_by_transaction_id={})
+
+    assert [item.raw_transaction_ids for item in candidates] == [(UUID(int=1), UUID(int=2))]
+
+
 def test_unusual_candidate_needs_history_and_uses_median_absolute_deviation() -> None:
     rows = [
         _transaction(f"2026-03-0{index}", amount, "CORNER SHOP", raw_id=UUID(int=index))

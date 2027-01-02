@@ -22,7 +22,7 @@ flowchart TD
 
 `IngestionService.import_document` is the only production entry point for statement bytes. It validates the file before parser selection. Parser selection and extraction run in spawned workers with time, file-descriptor, transaction-count, and platform-appropriate memory limits. The repository receives typed source-faithful rows only after that boundary succeeds.
 
-An exact retry is idempotent through the document SHA-256 and parser identity. A parser version change is intentionally a new import run. Corrections and review decisions are copied to the rows of the new run that have the same page, printed text, date, and amount. Imports, raw rows, and source locations are immutable.
+An exact retry is idempotent through the document SHA-256 and parser identity. A parser version change is intentionally a new import run. Corrections and review decisions are copied to the rows of the new run that have the same page, printed text, date, amount, and currency. Imports, raw rows, and source locations are immutable.
 
 ## Trusted-data boundary
 

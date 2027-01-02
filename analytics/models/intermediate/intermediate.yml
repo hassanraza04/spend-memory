@@ -50,4 +50,4 @@ models:
         tests:
           - not_null:
               config:
-                where: "verification_status <> 'verified'"
+                where: "verification_status not in ('verified', 'dismissed')"

@@ -95,8 +95,9 @@ def test_corrections_move_to_the_same_rows_of_a_newer_reading(tmp_path: Path) ->
     for ordinal in (1, 2, 4, 5):
         _correct(repository, earlier, ordinal)
 
+    other_currency = replace(twin, currency_text="AED")
     misread = replace(_row("FUEL", -9000), source_text="01-Jan-2026 FUEL")
-    newer = _store(repository, "1.1", [shop, twin, twin, misread])
+    newer = _store(repository, "1.1", [shop, twin, twin, misread, other_currency])
 
     # The footer is gone, and a changed amount needs a new decision.
     assert _corrected(repository, newer) == {table: [1, 3] for table in _CORRECTED}

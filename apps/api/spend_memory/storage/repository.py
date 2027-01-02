@@ -865,7 +865,7 @@ def _keep_corrections(
 ) -> None:
     """Copy what a person decided about a row to the same row of a newer reading.
 
-    A row is the same when its page, printed text, date and amount are. Repeated rows
+    A row is the same when its page, printed text, date, amount and currency are. Repeated rows
     are matched in the order they are printed.
     """
     for table, columns in _CORRECTIONS.items():
@@ -873,11 +873,12 @@ def _keep_corrections(
             f"""
             INSERT INTO {table} (raw_transaction_id, {", ".join(columns)})
             WITH numbered AS (
-                SELECT raw_transaction_id, import_run_id, source_page, source_text,
+                SELECT raw_transaction_id, import_run_id, source_page, source_text, currency_text,
                     coalesce(normalized_date_text, date_text) AS posted,
                     coalesce(normalized_amount_text, amount_text) AS amount,
                     row_number() OVER (
-                        PARTITION BY import_run_id, source_page, source_text, posted, amount
+                        PARTITION BY import_run_id, source_page, source_text, currency_text,
+                            posted, amount
                         ORDER BY source_ordinal
                     ) AS occurrence
                 FROM raw_transactions
@@ -889,6 +890,7 @@ def _keep_corrections(
             JOIN numbered AS reread
                 ON reread.source_page IS NOT DISTINCT FROM earlier.source_page
                 AND reread.source_text IS NOT DISTINCT FROM earlier.source_text
+                AND reread.currency_text IS NOT DISTINCT FROM earlier.currency_text
                 AND reread.posted = earlier.posted
                 AND reread.amount = earlier.amount
                 AND reread.occurrence = earlier.occurrence
